@@ -201,6 +201,63 @@ TEST(ClrEventsParserTest, AllocationTickV4)
     parser.ParseEvent(12345ns, 4, KEYWORD_GC, EVENT_ALLOCATION_TICK, (ULONG)eventSize, buffer.get());
 }
 
+std::pair<std::unique_ptr<std::uint8_t[]>, std::size_t> CreateAllocationSampledEvent(
+    WCHAR const* typeName,
+    std::uint32_t kind,
+    std::uintptr_t typeId,
+    std::uintptr_t address,
+    std::uint64_t objectSize,
+    std::uint64_t sampledByteOffset)
+{
+    auto typeNbBytes = (std::char_traits<WCHAR>::length(typeName) + 1) * sizeof(WCHAR);
+    std::size_t eventSize =
+        sizeof(AllocationSampledPayload::AllocationKind) +
+        sizeof(AllocationSampledPayload::ClrInstanceId) +
+        sizeof(AllocationSampledPayload::TypeId) +
+        typeNbBytes +
+        sizeof(AllocationSampledPayload::Address) +
+        sizeof(AllocationSampledPayload::ObjectSize) +
+        sizeof(AllocationSampledPayload::SampledByteOffset);
+
+    auto payload = std::make_unique<std::uint8_t[]>(eventSize);
+
+    std::uint64_t nextOffset = 0;
+    nextOffset = Write<decltype(AllocationSampledPayload::AllocationKind)>(payload.get(), nextOffset, kind);
+    nextOffset = Write<decltype(AllocationSampledPayload::ClrInstanceId)>(payload.get(), nextOffset, 1); // do not care
+    nextOffset = Write<decltype(AllocationSampledPayload::TypeId)>(payload.get(), nextOffset, typeId);
+    memcpy(payload.get() + nextOffset, typeName, typeNbBytes);
+    nextOffset += typeNbBytes;
+    nextOffset = Write<decltype(AllocationSampledPayload::Address)>(payload.get(), nextOffset, address);
+    nextOffset = Write<decltype(AllocationSampledPayload::ObjectSize)>(payload.get(), nextOffset, objectSize);
+    nextOffset = Write<decltype(AllocationSampledPayload::SampledByteOffset)>(payload.get(), nextOffset, sampledByteOffset);
+
+    return std::make_pair(std::move(payload), eventSize);
+}
+
+TEST(ClrEventsParserTest, AllocationSampledHonorsAllocationTrackingToggle)
+{
+    // AllocationSampling keyword (.NET 10+); ClrEventsParser::KEYWORD_ALLOCATION_SAMPLING is private
+    const int64_t allocationSamplingKeyword = 0x80000000000;
+
+    auto [configuration, mockConfiguration] = CreateConfiguration();
+    auto [allocationListener, mockAllocationListener] = CreateMockForUniquePtr<IAllocationsListener, MockAllocationListener>();
+    auto parser = ClrEventsParser(allocationListener.get(), nullptr, nullptr, configuration.get(), nullptr);
+
+    auto typeName = WStr("MyType");
+    auto [buffer, eventSize] = CreateAllocationSampledEvent(typeName, 0x1, 12, 123456789, 999, 42);
+
+    // enabled by default, disabled, then re-enabled: only 2 events must reach the listener
+    EXPECT_CALL(mockAllocationListener, OnAllocationSampled(1, 12, GenericStrEq(typeName), 123456789, 999, 42)).Times(2);
+
+    parser.ParseEvent(12345ns, 0, allocationSamplingKeyword, EVENT_ALLOCATION_SAMPLED, (ULONG)eventSize, buffer.get());
+
+    parser.SetAllocationTrackingEnabled(false);
+    parser.ParseEvent(12346ns, 0, allocationSamplingKeyword, EVENT_ALLOCATION_SAMPLED, (ULONG)eventSize, buffer.get());
+
+    parser.SetAllocationTrackingEnabled(true);
+    parser.ParseEvent(12347ns, 0, allocationSamplingKeyword, EVENT_ALLOCATION_SAMPLED, (ULONG)eventSize, buffer.get());
+}
+
 TEST(ClrEventsParserTest, AllocationTickV4IsProcessedWhenGcLifecycleEventsProcessingIsSkipped)
 {
     auto [configuration, mockConfiguration] = CreateConfiguration();

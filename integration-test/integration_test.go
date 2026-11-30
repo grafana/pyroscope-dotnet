@@ -478,6 +478,59 @@ func TestDynamicCpuProfilingToggleAffectsProfileData(t *testing.T) {
 	}
 }
 
+func TestDynamicAllocationProfilingToggleAffectsProfileData(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	net := dockertest.CreateNetwork(t)
+	pyroscopeURL := startPyroscope(t, net)
+	appName := fmt.Sprintf("rideshare.dynamic-alloc-toggle.%d", time.Now().UnixNano())
+	appBaseURL := startAppWithEnv(t, net, pyroscopeURL, envLibcType(), envDotnetVersion(), false, map[string]string{
+		"PYROSCOPE_APPLICATION_NAME":             appName,
+		"PYROSCOPE_PROFILING_ENABLED":            "true",
+		"PYROSCOPE_PROFILING_ALLOCATION_ENABLED": "true",
+		"DD_PROFILING_UPLOAD_PERIOD":             "10",
+	})
+	client := &http.Client{Timeout: 30 * time.Second}
+
+	// Disable before generating /alloc load: AllocWork frames must not show up
+	// while allocation tracking is off (AllocationTick before .NET 10,
+	// AllocationSampled on .NET 10+).
+	disableResp := postOK(t, client, appBaseURL+"/profiling?allocation=false")
+	require.Equal(t, http.StatusOK, disableResp.StatusCode)
+	_ = disableResp.Body.Close()
+
+	runAllocLoadGenerator(ctx, t, appBaseURL)
+
+	labelSelector := profileLabelSelector(labelMatcher{"service_name", appName})
+	require.Never(t, func() bool {
+		collapsed, err := queryProfile(t, pyroscopeURL, labelSelector, allocationProfileTypeID)
+		if err != nil {
+			t.Logf("allocation profile query failed while allocation disabled: %v", err)
+			return false
+		}
+		if frameContains(collapsed, "AllocWork", "Allocate") {
+			t.Logf("unexpected allocation profile data while allocation disabled:\n%s", collapsed)
+			return true
+		}
+		return false
+	}, 45*time.Second, 5*time.Second, "expected no AllocWork allocation samples while allocation profiling is disabled")
+
+	enableResp := postOK(t, client, appBaseURL+"/profiling?allocation=true")
+	require.Equal(t, http.StatusOK, enableResp.StatusCode)
+	_ = enableResp.Body.Close()
+
+	recordProfile := recordProfileOnFailure(t)
+	require.Eventually(t, func() bool {
+		collapsed, err := queryProfile(t, pyroscopeURL, labelSelector, allocationProfileTypeID)
+		recordProfile(collapsed, err)
+		if err != nil || collapsed == "" {
+			return false
+		}
+		return frameContains(collapsed, "AllocWork", "Allocate")
+	}, allocationProfileWait, 5*time.Second, "expected allocation profile data after allocation profiling is re-enabled")
+}
+
 // generateTestCerts creates a self-signed CA and a server certificate signed by
 // it for the given hostname. Returns CA cert PEM, server cert PEM, server key PEM.
 func generateTestCerts(t *testing.T, hostname string) (caCertPEM, serverCertPEM, serverKeyPEM []byte) {
