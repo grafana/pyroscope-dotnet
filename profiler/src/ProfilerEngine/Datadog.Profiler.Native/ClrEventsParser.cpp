@@ -479,7 +479,7 @@ void ClrEventsParser::ParseAllocationSampledEvent(
     ULONG cbEventData,
     LPCBYTE pEventData)
 {
-    if (_pAllocationListener == nullptr)
+    if (_pAllocationListener == nullptr || !_allocationEnabled)
     {
         return;
     }
