@@ -12,6 +12,16 @@
       "enabled": true
     },
     {
+      "description": "Allow macOS GitHub runner updates outside the security-only policy, grouped for manual merge.",
+      "matchDatasources": ["github-runners"],
+      "matchPackageNames": ["macos"],
+      "enabled": true,
+      "groupName": "macOS GitHub runners",
+      "groupSlug": "macos-github-runners",
+      "separateMajorMinor": false,
+      "automerge": false
+    },
+    {
       "description": "Always update openssl/openssl to latest. Overrides the wildcard enabled:false from security:only-security-updates.",
       "matchPackageNames": ["openssl/openssl"],
       "enabled": true
