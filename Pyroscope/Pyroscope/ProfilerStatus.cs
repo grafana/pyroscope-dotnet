@@ -18,9 +18,10 @@ namespace Pyroscope
 
         public ProfilerStatus()
         {
-            var isSupported = (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) ||
-                               RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) &&
-                              RuntimeInformation.ProcessArchitecture == Architecture.X64;
+            var arch = RuntimeInformation.ProcessArchitecture;
+            var isSupported =
+                (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && (arch == Architecture.X64 || arch == Architecture.Arm64)) ||
+                (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && arch == Architecture.X64);
 
             _isProfilingEnabled =
                 (EnvironmentHelpers.GetEnvironmentVariable("DD_PROFILING_ENABLED")?.ToBoolean() ?? false) &&
