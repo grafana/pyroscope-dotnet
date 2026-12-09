@@ -24,14 +24,16 @@ void PprofBuilder::AddSample(const Sample& sample, std::span<const int64_t> valu
     assert(values.size() == _sampleTypeDefinitions.size());
     std::lock_guard lock(this->_lock);
     auto* pSample = _profile.add_sample();
-    auto addLocation = [&](std::string_view frame, std::string_view module) {
+    auto addLocation = [&](std::string_view frame, std::string_view module, std::string_view filename, uint32_t startLine) {
+        // Filename is only set when debug info is enabled and the pdb has the method.
         const auto moduleNameStringId = AddString(module);
+        const auto filenameStringId = filename.empty() ? moduleNameStringId : AddString(filename);
         const auto functionNameStringId = AddString(frame);
-        const auto locId = AddLocation(functionNameStringId, moduleNameStringId);
+        const auto locId = AddLocation(functionNameStringId, moduleNameStringId, filenameStringId, startLine);
         pSample->add_location_id(locId);
     };
     auto addFrame = [&](const FrameInfoView& frame) {
-        addLocation(frame.Frame, frame.ModuleName);
+        addLocation(frame.Frame, frame.ModuleName, frame.Filename, frame.StartLine);
     };
     AddTraceContext(sample, pSample);
     if (auto frame = sample.GetLeafFrame().AsStringView(); !frame.empty())
@@ -40,7 +42,7 @@ void PprofBuilder::AddSample(const Sample& sample, std::span<const int64_t> valu
         _scratchBuffer.reserve(ClassLeafPrefix.size() + frame.size());
         _scratchBuffer.append(ClassLeafPrefix);
         _scratchBuffer.append(frame);
-        addLocation(_scratchBuffer, {});
+        addLocation(_scratchBuffer, {}, {}, 0);
     }
     for (auto const& frame : sample.GetCallstack())
     {
@@ -112,9 +114,9 @@ int64_t PprofBuilder::AddString(const std::string_view& keyNotOwned)
     return id;
 }
 
-int64_t PprofBuilder::AddLocation(int64_t functionName, int64_t moduleName)
+int64_t PprofBuilder::AddLocation(int64_t functionName, int64_t moduleName, int64_t filename, uint32_t startLine)
 {
-    std::pair<int64_t, int64_t> loc(moduleName, functionName);
+    std::tuple<int64_t, int64_t, int64_t, uint32_t> loc(moduleName, filename, functionName, startLine);
     auto it = _locations.find(loc);
     if (it != _locations.end())
     {
@@ -126,7 +128,8 @@ int64_t PprofBuilder::AddLocation(int64_t functionName, int64_t moduleName)
     auto* pFunction = _profile.add_function();
     pFunction->set_id(id);
     pFunction->set_name(functionName);
-    pFunction->set_filename(moduleName);
+    pFunction->set_filename(filename);
+    pFunction->set_start_line(startLine);
     auto* pLocation = _profile.add_location();
     pLocation->set_id(id);
     auto* pLine = pLocation->add_line();
