@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 
 class PprofBuilder
 {
@@ -27,14 +28,14 @@ public:
 private:
     int64_t AddHexString(std::span<const std::byte> bs);
     int64_t AddString(const std::string_view& sv);
-    int64_t AddLocation(int64_t functionName, int64_t moduleName);
+    int64_t AddLocation(int64_t functionName, int64_t moduleName, int64_t filename, uint32_t startLine);
     void Reset();
 
     std::mutex _lock;
     int _samplesCount = 0;
     google::v1::Profile _profile;
     std::map<std::string_view, int64_t> _strings;
-    std::map<std::pair<int64_t, int64_t>, int64_t> _locations;
+    std::map<std::tuple<int64_t, int64_t, int64_t, uint32_t>, int64_t> _locations;
     std::vector<SampleValueType> _sampleTypeDefinitions;
     std::string _scratchBuffer;
 
