@@ -2,7 +2,7 @@
 
     <PropertyGroup>
         <TargetFramework>net8.0</TargetFramework>
-        <VersionPrefix>1.6.3</VersionPrefix>
+        <VersionPrefix>1.6.4</VersionPrefix>
         <PackageReadmeFile>README.md</PackageReadmeFile>
     </PropertyGroup>
 
