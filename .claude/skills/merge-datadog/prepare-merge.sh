@@ -2,7 +2,8 @@
 # prepare-merge.sh <ref> <base-branch>
 # Steps 1-9 of the merge-datadog skill.
 # <ref> can be a tag (v3.38.0), a commit hash, or a remote ref (dd-trace-dotnet/main).
-# <base-branch> is the local branch to base the merge on (e.g. main).
+# <base-branch> is the branch to base the merge on: upstream/main, or the branch of
+# the open merge PR to stack on (e.g. upstream/dd_fork_update/3.57.0).
 set -euxo pipefail
 
 REF="${1:-}"
@@ -10,9 +11,9 @@ BASE="${2:-}"
 
 if [ -z "$REF" ] || [ -z "$BASE" ]; then
   echo "Usage: $0 <ref> <base-branch>"
-  echo "  e.g. $0 v3.38.0 main"
-  echo "  e.g. $0 dd-trace-dotnet/main main"
-  echo "  e.g. $0 abc1234 main"
+  echo "  e.g. $0 v3.38.0 upstream/main"
+  echo "  e.g. $0 v3.39.0 upstream/dd_fork_update/3.38.0"
+  echo "  e.g. $0 dd-trace-dotnet/main upstream/main"
   exit 1
 fi
 
@@ -20,7 +21,9 @@ fi
 # Strip leading 'v', replace '/' with '-' so remote refs like dd-trace-dotnet/main become dd-trace-dotnet-main.
 VERSION="${REF#v}"
 VERSION="${VERSION//\//-}"
-BRANCH="kk/fork-update-${VERSION}"
+# CI runs for PRs targeting dd_fork_update/** (see .github/workflows), so stacked PRs
+# depend on this prefix.
+BRANCH="dd_fork_update/${VERSION}"
 
 # ── Ensure remotes and fetch ─────────────────────────────────────────────────
 ensure_remotes() {
@@ -40,6 +43,24 @@ verify_ref() {
   echo "    Ref '${REF}' confirmed."
 }
 
+# ── Refuse to recreate a branch that an open PR uses ─────────────────────────
+# Deleting the remote branch would close the PR it belongs to and every PR stacked
+# on it.
+check_branch_unused() {
+  echo "==> Checking that no open PR uses ${BRANCH}..."
+  local prs
+  if ! prs=$(gh api --paginate "repos/grafana/pyroscope-dotnet/pulls?state=open&per_page=100" \
+    --jq '.[] | select(.head.ref == "'"$BRANCH"'" or .base.ref == "'"$BRANCH"'") | .html_url'); then
+    echo "ERROR: could not list open PRs. Aborting."
+    exit 1
+  fi
+  if [ -n "$prs" ]; then
+    echo "ERROR: '${BRANCH}' is used by open PRs. Aborting:"
+    echo "$prs"
+    exit 1
+  fi
+}
+
 # ── Create merge branch from <base> ──────────────────────────────────────────
 create_branch() {
   echo "==> Creating branch ${BRANCH} from ${BASE}..."
@@ -47,7 +68,7 @@ create_branch() {
     git branch -D "${BRANCH}"
   fi
   git push origin --delete "${BRANCH}" 2>/dev/null || true
-  git checkout -b "${BRANCH}" "${BASE}"
+  git checkout --no-track -b "${BRANCH}" "${BASE}"
 }
 
 # ── Start the merge ──────────────────────────────────────────────────────────
@@ -90,7 +111,7 @@ remove_submodule_files() {
 # ── Resolve DU conflicts (deleted-by-us / updated-by-upstream) ───────────────
 resolve_du_conflicts() {
   echo "==> Resolving DU (deleted-by-us) conflicts..."
-  git status --porcelain | grep '^DU ' | cut -c4- | xargs -r git rm -f
+  git status --porcelain | { grep '^DU ' || true; } | cut -c4- | xargs -r git rm -f
   echo "    DU conflicts done"
 }
 
@@ -138,6 +159,7 @@ update_submodules() {
 # ── Main ──────────────────────────────────────────────────────────────────────
 ensure_remotes
 verify_ref
+check_branch_unused
 create_branch
 start_merge
 remove_fork_dirs

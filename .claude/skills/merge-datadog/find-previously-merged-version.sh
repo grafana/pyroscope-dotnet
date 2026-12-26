@@ -29,6 +29,10 @@ ensure_remote() {
 ensure_remote dd-trace-dotnet "$DATADOG_URL" "DataDog/dd-trace-dotnet"
 ensure_remote upstream  "$GRAFANA_URL" "grafana/pyroscope-dotnet"
 
+# Version detection and the merge itself both need the full history.
+if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+  git fetch upstream --unshallow --quiet
+fi
 git fetch upstream --quiet
 git fetch dd-trace-dotnet --tags --quiet
 git log --oneline upstream/main | grep -iE "merge (tag|upstream|datadog)" | grep -oP 'v\d+\.\d+\.\d+' | sort -V | tail -5
