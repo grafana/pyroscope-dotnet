@@ -210,18 +210,64 @@ related to the tracer, Azure CI, upstream demos, or upstream .github workflows, 
 5. **Commit the merge**
     - `git add -A && git commit` with message: `merge datadog <tag>`
 
-6. **Push and create a draft PR**
+6. **Review**, if the user asked for one before the PR is opened.
 
-    If the user asked for a review before the PR is opened, do it now.
+7. **Write the PR description**
+
+    Find what changed in the profiler. Compare with `<base>`, which is not `main` for a
+    stacked PR:
+    ```
+    git diff <base>...HEAD -- profiler shared build
+    git log --no-merges --format='%h %H %s' <base>..<ref> -- profiler
+    ```
+
+    Write the description to a file outside the repo, in this format:
+
+    ```markdown
+    Merge dd-trace-dotnet <tag> into the fork.
+
+    Stacked on #<parent PR>. Merge in order, with a merge commit, not squash.
+
+    ## Summary
+
+    <2-5 sentence high-level summary of what changed in the profiler, based on
+    the diff and commit messages. Focus on functional changes, not mechanical
+    merge details.>
+
+    ## Upstream profiler commits
+
+    | Commit | Message |
+    |--------|---------|
+    | [<short-sha>](https://github.com/DataDog/dd-trace-dotnet/commit/<full-sha>) | <first line of commit message> |
+
+    ## Conflict resolutions
+
+    <Each important conflict: file, how it was resolved and why.>
+    ```
+
+    - Leave out the "Stacked on" line if the PR targets `main`.
+    - If there are no profiler commits, write "No profiler-specific commits in this
+      release." instead of the table.
+    - If there were no important conflicts, write "No significant conflicts."
+    - If the user asked for more sections (e.g. review notes), add them at the end.
+
+8. **Push and create a draft PR**
 
     `<base-branch>` is `<base>` without the `upstream/` prefix. Use the REST API:
     `gh pr` commands need GraphQL, which is not available in Claude Code cloud sessions.
     ```
     git push -u origin dd_fork_update/<version>
-    gh api repos/grafana/pyroscope-dotnet/pulls -F draft=true -f base=<base-branch> -f head=dd_fork_update/<version> -f title="merge datadog <tag>" -f body="Merge dd-trace-dotnet <tag> into the fork." --jq '.number, .html_url'
+    gh api repos/grafana/pyroscope-dotnet/pulls -F draft=true -f base=<base-branch> -f head=dd_fork_update/<version> -f title="merge datadog <tag>" -F body=@<file> --jq '.number, .html_url'
     gh api repos/grafana/pyroscope-dotnet/issues/<number>/labels -f "labels[]=datadog-merge"
     ```
 
-7. **Generate PR summary**
-    After the PR is created, invoke the `merge-datadog-summary` skill to generate
-    a detailed summary and update the PR description.
+9. **Report back** with the PR URL and the description.
+
+## Updating a PR description
+
+If the PR changes after it is opened, update its description to match. Read the current
+one first, and keep the sections that are still correct:
+```
+gh api repos/grafana/pyroscope-dotnet/pulls/<number> --jq .body
+gh api -X PATCH repos/grafana/pyroscope-dotnet/pulls/<number> -F body=@<file> --jq .html_url
+```
