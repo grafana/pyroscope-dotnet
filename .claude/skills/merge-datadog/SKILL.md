@@ -126,7 +126,7 @@ The scripts below should be executed as is, as executable, without passing it to
     (e.g. 600000ms).
 
     ```
-    .claude/skills/merge-datadog/build.sh
+    cmake --build _merge_datadog_build --target Pyroscope.Profiler.Native Datadog.Linux.ApiWrapper.x64 -j"$(nproc)"
     ```
 
     Report any build errors and fix them before committing.
