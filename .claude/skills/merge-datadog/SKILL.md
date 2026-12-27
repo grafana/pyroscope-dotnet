@@ -108,8 +108,15 @@ The scripts below should be executed as is, as executable, without passing it to
    - Resolve CMake-related conflicts first (`CMakeLists.txt`, `*.cmake` files)
    - Then verify cmake configures successfully:
      ```
-     .claude/skills/merge-datadog/cmake_configure.sh
+     export no_proxy="${no_proxy:+$no_proxy,}github.com,codeload.github.com,githubusercontent.com,objects.githubusercontent.com,release-assets.githubusercontent.com"
+     export NO_PROXY="$no_proxy"
+     CXX=clang++ CC=clang cmake -G "Unix Makefiles" -S . -B _merge_datadog_build
      ```
+     Run all three lines in one command. The `no_proxy` lines are for Claude Code cloud
+     sessions, whose GitHub proxy returns 403 for archives that CMake's FetchContent
+     downloads (e.g. GoogleTest). They need an environment that allows direct network
+     access, and are not needed elsewhere.
+
      Fix any cmake errors before proceeding to other conflicts.
 
 3. **Resolve remaining conflicts**
