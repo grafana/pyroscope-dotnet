@@ -3,7 +3,8 @@ name: Build linux profiler
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: [main]
+    # dd_fork_update/**: stacked datadog merge PRs target the branch of the previous merge PR
+    branches: [main, 'dd_fork_update/**']
 
 permissions:
   contents: read

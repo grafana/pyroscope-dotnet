@@ -1,31 +1,84 @@
 ---
 description: Merge dd-trace-dotnet changes from DataDog into the pyroscope-dotnet fork
-allowed-tools: Bash(git *), Bash(cmake *), Bash(make *), Bash(gh *), Bash(gh pr create *), Bash(git add -A && git commit *), Bash(*/.claude/skills/merge-datadog/*.sh), Read, Write, Edit, Glob, Grep
+allowed-tools: Bash(git *), Bash(cmake *), Bash(make *), Bash(gh *), Bash(gh pr create *), Bash(git add -A && git commit *), Read, Write, Edit, Glob, Grep
 ---
 
 # Merge Datadog
 
 Merge a specific tag from DataDog/dd-trace-dotnet into the fork.
 
-The user will provide the dd-trace-dotnet tag to merge (e.g. `v3.35.0`). If not provided,
-determine it automatically:
+Run the commands below as written, replacing the `<placeholders>`. If a command fails and
+the step doesn't say what to do about it, stop and report the error.
 
-1. Find previously merged versions:
+## Choose the version and base
+
+The user may provide the dd-trace-dotnet tag to merge (e.g. `v3.35.0`) and the base
+branch. Always do steps 1-3. Use steps 4 and 5 for whatever the user didn't provide.
+
+1. **Set up the remotes.** Check `git remote -v`, and add what is missing:
    ```
-   .claude/skills/merge-datadog/find-previously-merged-version.sh
+   git remote add upstream git@github.com:grafana/pyroscope-dotnet.git
+   git remote add dd-trace-dotnet git@github.com:DataDog/dd-trace-dotnet.git
    ```
-2. Take the highest version found and increment the minor version (e.g. `v3.34.0` → `v3.35.0`).
-   Then check dd-trace-dotnet for the latest patch of that minor version by listing remote tags:
+   An existing remote is fine if it points at the same repository in another form: cloud
+   sessions rewrite GitHub URLs to https or a local proxy. If it points at a different
+   repository, stop.
+
+2. **Fetch.** Finding the version and merging both need the full history, so if
+   `git rev-parse --is-shallow-repository` prints `true`, first run
+   `git fetch upstream --unshallow`. Then:
    ```
-   git ls-remote --tags dd-trace-dotnet 'refs/tags/v<major>.<next_minor>.*'
+   git fetch upstream
+   git fetch dd-trace-dotnet --tags
    ```
-   Pick the highest patch version available (e.g. if `v3.35.0` and `v3.35.1` both exist,
-   suggest `v3.35.1`). If no tags exist for that minor version, the tag doesn't exist yet — abort.
-3. **Always confirm with the user** before proceeding — show the previous version
-   found and the proposed next version, and ask the user to confirm or provide a different tag.
-4. **Ask the user which branch to base the merge on.** Suggest `upstream/main` (recommended)
-   but also offer the current branch (`git branch --show-current`) as an option.
-   Use the chosen branch as `<base>` in step 3 below.
+
+3. **List the versions already merged to `main`, and the open merge PRs:**
+   ```
+   git log --oneline upstream/main | grep -iE "merge (tag|upstream|datadog)" | grep -oE "v[0-9]+\.[0-9]+\.[0-9]+" | sort -V | tail -5
+   gh api --paginate "repos/grafana/pyroscope-dotnet/pulls?state=open&per_page=100" --jq '.[] | select(.head.repo.full_name == "grafana/pyroscope-dotnet") | select(.title | startswith("merge datadog v")) | [.title, .number, .head.ref, .base.ref] | @tsv' | sort -V
+   ```
+   Sorted by version, the open merge PRs must form one stack:
+   - the lowest targets `main`, and each other one targets the branch of the one before it
+   - each version is higher than the one below it, and the lowest is higher than the
+     highest version on `main`
+
+   Also, the highest one's branch must be named `dd_fork_update/<version>`. PRs stacked on
+   any other branch (e.g. `kk/fork-update-*` from an older version of this skill) get no CI.
+
+   If any of this is not the case, stop and report which PR is wrong.
+
+4. **Base:** the branch of the highest open merge PR, as `upstream/<branch>`. If there are
+   none, `upstream/main`.
+
+5. **Version:** take the highest version from step 3, merged or open, and add one to its
+   minor version. List that version's tags and pick the highest patch (e.g. `v3.35.1` over
+   `v3.35.0`):
+   ```
+   git ls-remote --tags --refs dd-trace-dotnet 'refs/tags/v<major>.<next minor>.*'
+   ```
+   Ignore pre-release tags. If there are no tags, there is nothing to merge: stop.
+
+Show the user the previous version, the new version and the base, and ask them to confirm
+or change them. **In an autonomous session** (scheduled run, nobody to answer), go ahead
+without asking.
+
+## Stacked PRs
+
+Merge PRs can be stacked, so a new version doesn't have to wait for the previous PR to be
+reviewed. The lowest version targets `main`; each following PR targets the branch of the
+previous one.
+
+- Branches must be named `dd_fork_update/<version>`, even if the session suggests another
+  branch name: CI runs only for PRs that target `main` or `dd_fork_update/**`.
+- PR titles must be exactly `merge datadog <tag>`: this is how the stack is found.
+- Merge the stack from the bottom up, with merge commits, never squash.
+- When the bottom PR is merged, set the base of the next one to `main`
+  (`gh api -X PATCH repos/grafana/pyroscope-dotnet/pulls/<n> -f base=main`), then merge
+  `upstream/main` into its branch and push. Changing the base alone does not start CI, so
+  also do the merge and push if the base is already `main`: GitHub changes it by itself
+  when the merged branch is deleted. Don't merge the PR before the new CI run passes.
+- When a branch in the stack gets new commits, merge it into the branch above it, and so
+  on up the stack. Never rebase.
 
 ## Fork context
 
@@ -39,7 +92,8 @@ Our fork only uses the **profiler** — the tracer is completely removed.
 
 What we strip from DataDog on every merge:
 - `tracer/` — we don't use the Datadog tracer at all
-- `profiler/src/Demos/`, `profiler/test/`, `profiler/src/Tools/` — upstream demo/test code we don't need
+- `profiler/src/Demos/`, `profiler/src/Tools/` — upstream demo code we don't need
+- C# tests in `profiler/test/` — we keep only the C++ unit tests
 - `shared/test/` — upstream shared test code
 - `.azure-pipelines/`, `.gitlab/` — upstream CI configs; we use GitHub Actions only
 - `.github/` additions from upstream — we keep only our own pyroscope-specific workflows
@@ -54,50 +108,100 @@ related to the tracer, Azure CI, upstream demos, or upstream .github workflows, 
 (deletion/absence) is correct.
 
 **IMPORTANT — git safety rules:**
-- Never create PRs or push to the DataDog repo. All PRs must target
-  `grafana/pyroscope-dotnet` with `--base main`.
+- Never create PRs or push to the DataDog repo. All PRs must be opened in
+  `grafana/pyroscope-dotnet`, targeting `main` or the `dd_fork_update/*` branch below.
 - Never rebase or rewrite history. The only allowed destructive operations are
-  `--amend` and `--force-push` on the merge commit of the branch created in step 5.
-- Only push to the `kk/fork-update-*` branch created for this merge — never to `main`.
-
-The scripts bellow should be executed as is, as executable, without passing it to the bash.  `.claude/skills/merge-datadog/find-previously-merged-version.sh` instead of `bash .claude/skills/merge-datadog/find-previously-merged-version.sh`
+  `--amend` and `git push --force` on the `dd_fork_update/<version>` branch being
+  created, and only until its PR is open.
+- Only push to `dd_fork_update/*` branches (or the existing branch of an open merge PR,
+  when updating the stack) — never to `main`.
 
 ## Steps
 
-1. **Run the prepare-merge script (steps 1-9)**
-   ```
-   .claude/skills/merge-datadog/prepare-merge.sh <ref> <base>
-   ```
-   `<ref>` can be a tag (`v3.38.0`), a commit hash, or a remote ref (`dd-trace-dotnet/main`).
-   `<base>` is the local branch to build on (e.g. `main`).
+1. **Prepare the merge**
 
-   This single script handles everything up through step 9:
-   - Adds `dd-trace-dotnet` remote (if missing) and fetches
-   - Verifies `<ref>` resolves to a commit (aborts if not)
-   - Creates the branch `kk/fork-update-<ref>` from `<base>` (re-creates if it already exists)
-   - Starts the merge (`--no-commit --no-ff`)
-   - Removes directories not carried in the fork (tracer, demos, tests, CI configs, docs, etc.)
-   - Removes files replaced by git submodules (spdlog, ManagedLoader, etc.)
-   - Resolves DU conflicts (deleted-by-us / updated-by-upstream)
-   - Removes upstream `.github` and `.claude` additions
-   - Resolves `.github/CODEOWNERS` to the fork version
+   `<ref>` is usually the tag (`v3.38.0`), but can be a commit hash or a remote ref
+   (`dd-trace-dotnet/main`). `<version>` is `<ref>` without the leading `v`, and with `/`
+   replaced by `-`. `<base>` is the base chosen above.
 
-   At the end the script prints the list of remaining conflicts, if any.
+   a. Check that the working tree is clean (`git status --porcelain` prints nothing) and
+      that the ref exists:
+      ```
+      git rev-parse --verify "<ref>^{commit}"
+      ```
+
+   b. **Check that no open PR uses the branch name.** This merge replaces that branch,
+      which would overwrite its PR and break every PR stacked on it.
+      ```
+      gh api --paginate "repos/grafana/pyroscope-dotnet/pulls?state=open&per_page=100" --jq '.[] | select(.head.ref == "dd_fork_update/<version>" or .base.ref == "dd_fork_update/<version>") | .html_url'
+      ```
+      Continue only if this succeeds and prints nothing. Never skip this check.
+
+   c. Create the branch. This also resets a local branch left over from an earlier attempt.
+      Leave a leftover remote branch alone: step 8 replaces it.
+      ```
+      git checkout --no-track -B dd_fork_update/<version> <base>
+      ```
+
+   d. Start the merge. It exits with an error because of conflicts, which is expected:
+      ```
+      git merge <ref> --no-commit --no-ff
+      ```
+
+   e. Remove what the fork doesn't carry:
+      ```
+      git rm -rfq --ignore-unmatch tracer profiler/src/Demos profiler/src/Tools shared/src/Datadog.Trace.ClrProfiler.Native shared/test .azure-pipelines .gitlab .gitlab-ci.yml docs profiler/docs
+      git rm -rfq --ignore-unmatch profiler/test/Datadog.Profiler.IntegrationTests profiler/test/RuntimeMetrics.Tests profiler/test/Directory.Build.props
+      git rm -rfq --ignore-unmatch build/cmake/FindSpdlog.cmake build/cmake/FindManagedLoader.cmake shared/src/native-lib/spdlog
+      ```
+
+   f. Keep our deletions, where we deleted a file and upstream changed it:
+      ```
+      git status --porcelain | grep '^DU ' | cut -c4- | git rm -fq --pathspec-from-file=-
+      ```
+      Here and in the next step, `No pathspec was given` means there is nothing to remove.
+
+   g. Remove files that upstream added under `.github` and `.claude`:
+      ```
+      git diff --cached --name-only --diff-filter=A -- .github .claude | git rm -fq --pathspec-from-file=-
+      ```
+
+   h. If `.github/CODEOWNERS` exists, keep our version:
+      ```
+      git checkout --ours .github/CODEOWNERS
+      git add .github/CODEOWNERS
+      ```
+
+   i. Update the submodules:
+      ```
+      git submodule update --init --recursive --jobs 6
+      ```
 
 2. **Resolve conflicts in CMake files first**
    - List all conflicted files: `git diff --name-only --diff-filter=U`
    - Resolve CMake-related conflicts first (`CMakeLists.txt`, `*.cmake` files)
    - Then verify cmake configures successfully:
      ```
-     .claude/skills/merge-datadog/cmake_configure.sh
+     cmake -G "Unix Makefiles" -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -S . -B _merge_datadog_build
      ```
+     If downloading GoogleTest fails with a 403, the session's proxy doesn't allow GitHub
+     archives. Clone it with git instead, outside the repo, at the commit named in
+     `build/cmake/FindGoogleTest.cmake`:
+     ```
+     git clone https://github.com/google/googletest <dir>
+     git -C <dir> checkout <commit>
+     ```
+     Then run the cmake command again with `-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=<dir>`.
+
      Fix any cmake errors before proceeding to other conflicts.
 
 3. **Resolve remaining conflicts**
    - For version conflicts in binary/DLL/package references (e.g. NuGet versions,
      library versions, dependency pinning), always pick the **higher version**
    - Prefer our fork's changes for pyroscope-specific code
-   - Ask the user when unsure which side to keep
+   - Ask the user when unsure which side to keep. In an autonomous session, keep the
+     fork's behaviour
+   - Note every important conflict, how it was resolved and why: the PR description needs it
 
 4. **Verify the build** (only the targets we use)
 
@@ -105,7 +209,7 @@ The scripts bellow should be executed as is, as executable, without passing it t
     (e.g. 600000ms).
 
     ```
-    .claude/skills/merge-datadog/build.sh
+    cmake --build _merge_datadog_build --target Pyroscope.Profiler.Native Datadog.Linux.ApiWrapper.x64 -j"$(nproc)"
     ```
 
     Report any build errors and fix them before committing.
@@ -113,12 +217,68 @@ The scripts bellow should be executed as is, as executable, without passing it t
 5. **Commit the merge**
     - `git add -A && git commit` with message: `merge datadog <tag>`
 
-6. **Push and create a draft PR**
+6. **Review**, if the user asked for one before the PR is opened.
+
+7. **Write the PR description**
+
+    Find what changed in the profiler. Compare with `<base>`, which is not `main` for a
+    stacked PR:
     ```
-    git push -u origin kk/fork-update-<version>
-    gh pr create --draft --repo grafana/pyroscope-dotnet --base <base> --label "datadog-merge" --title "merge datadog <tag>" --body "Merge dd-trace-dotnet <tag> into the fork."
+    git diff <base>...HEAD -- profiler shared build
+    git log --no-merges --format='%h %H %s' <base>..<ref> -- profiler
     ```
 
-7. **Generate PR summary**
-    After the PR is created, invoke the `merge-datadog-summary` skill to generate
-    a detailed summary and update the PR description.
+    Write the description to a file outside the repo, in this format:
+
+    ```markdown
+    Merge dd-trace-dotnet <tag> into the fork.
+
+    Stacked on #<parent PR>. Merge in order, with a merge commit, not squash.
+
+    ## Summary
+
+    <2-5 sentence high-level summary of what changed in the profiler, based on
+    the diff and commit messages. Focus on functional changes, not mechanical
+    merge details.>
+
+    ## Upstream profiler commits
+
+    | Commit | Message |
+    |--------|---------|
+    | [<short-sha>](https://github.com/DataDog/dd-trace-dotnet/commit/<full-sha>) | <first line of commit message> |
+
+    ## Conflict resolutions
+
+    <Each important conflict: file, how it was resolved and why.>
+    ```
+
+    - Leave out the "Stacked on" line if the PR targets `main`.
+    - If there are no profiler commits, write "No profiler-specific commits in this
+      release." instead of the table.
+    - If there were no important conflicts, write "No significant conflicts."
+    - If the user asked for more sections (e.g. review notes), add them at the end.
+
+8. **Push and create a draft PR**
+
+    `<base-branch>` is `<base>` without the `upstream/` prefix. Use the REST API:
+    `gh pr` commands need GraphQL, which is not available in Claude Code cloud sessions.
+    ```
+    git push -u origin dd_fork_update/<version>
+    ```
+    If the push is rejected because the remote branch is left over from an earlier attempt,
+    repeat the check in step 1b, then push with `--force`.
+    ```
+    gh api repos/grafana/pyroscope-dotnet/pulls -F draft=true -f base=<base-branch> -f head=dd_fork_update/<version> -f title="merge datadog <tag>" -F body=@<file> --jq '.number, .html_url'
+    gh api repos/grafana/pyroscope-dotnet/issues/<number>/labels -f "labels[]=datadog-merge"
+    ```
+
+9. **Report back** with the PR URL and the description.
+
+## Updating a PR description
+
+If the PR changes after it is opened, update its description to match. Read the current
+one first, and keep the sections that are still correct:
+```
+gh api repos/grafana/pyroscope-dotnet/pulls/<number> --jq .body
+gh api -X PATCH repos/grafana/pyroscope-dotnet/pulls/<number> -F body=@<file> --jq .html_url
+```
