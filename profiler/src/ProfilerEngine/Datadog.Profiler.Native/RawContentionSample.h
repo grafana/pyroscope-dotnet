@@ -56,11 +56,11 @@ public:
         sample->AddValue(ContentionDuration.count(), contentionDurationIndex);
     }
 
-    std::chrono::nanoseconds ContentionDuration;
+    std::chrono::nanoseconds ContentionDuration{0};
     std::string Bucket;
-    uint64_t BlockingThreadId;
+    uint64_t BlockingThreadId = 0;
     shared::WSTRING BlockingThreadName;
-    ContentionType Type;
+    ContentionType Type{};
 
     static std::string ContentionTypes[static_cast<int>(ContentionType::ContentionTypeCount)];
 };

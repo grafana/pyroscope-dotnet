@@ -55,8 +55,8 @@ public:
     // Guaranteed valid for the process lifetime: only the frame store can mint
     // a TypeNameView, over storage it owns (see IFrameStore.h)
     TypeNameView AllocationClass;
-    int64_t AllocationSize;
+    int64_t AllocationSize = 0;
     uint64_t AllocationAmount = 0;  // bytes in the CLR sampling window (~100KB for AllocationTick)
-    uintptr_t Address;
-    ClassID MethodTable;
+    uintptr_t Address = 0;
+    ClassID MethodTable = 0;
 };

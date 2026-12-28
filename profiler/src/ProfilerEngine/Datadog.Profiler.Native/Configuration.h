@@ -28,7 +28,6 @@ public:
 
     fs::path const& GetLogDirectory() const override;
     fs::path const& GetProfilesOutputDirectory() const override;
-    bool IsOperationalMetricsEnabled() const override;
     bool IsNativeFramesEnabled() const override;
     std::chrono::seconds GetUploadInterval() const override;
     tags const& GetUserTags() const override;
@@ -173,7 +172,6 @@ private:
     static std::string const DefaultPyroscopeServerAddress;
     static std::string const DefaultPyroscopeApplicationName;
 
-    bool _isProfilingEnabled;
     bool _isCpuProfilingEnabled;
     bool _isWallTimeProfilingEnabled;
     bool _isExceptionProfilingEnabled;
@@ -186,7 +184,6 @@ private:
     bool _debugLogEnabled;
     fs::path _logDirectory;
     fs::path _pprofDirectory;
-    bool _isOperationalMetricsEnabled;
     std::string _version;
     std::string _serviceName;
     std::string _environmentName;
