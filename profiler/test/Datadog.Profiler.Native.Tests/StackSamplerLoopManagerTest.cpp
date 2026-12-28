@@ -243,7 +243,7 @@ TEST(StackSamplerLoopManagerTest, StackSamplerLoopKeepsSamplingAfterRestart)
     MetricsRegistry metricsRegistry;
 
     StackSamplerLoopManager manager(
-        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry);
+        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry, configHolder.get());
 
     StackSamplerLoop stackSamplerLoop(
         &profilerInfo, configHolder.get(), nullptr, &manager, &threadsCpuManager,
@@ -279,12 +279,12 @@ TEST(StackSamplerLoopManagerTest, WatcherKeepsRunningAfterRestart)
     MockProfilerInfo profilerInfo;
     ThreadsCpuManager threadsCpuManager;
     MetricsRegistry metricsRegistry;
-
-    StackSamplerLoopManager manager(
-        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry);
-
     auto [configHolder, config] = CreateConfiguration();
     StubOutSamplingConfig(config);
+
+    StackSamplerLoopManager manager(
+        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry, configHolder.get());
+
     ManagedThreadList managedThreadList(nullptr);
     ManagedThreadList codeHotspotThreadList(nullptr);
     StackSamplerLoop stackSamplerLoop(
