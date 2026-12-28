@@ -1209,6 +1209,13 @@ void CorProfilerCallback::DisposeInternal()
             DisposeServices();
         }
 
+        ICorProfilerInfo9* pCorProfilerInfoCodeCache = _pCorProfilerInfoCodeCache;
+        if (pCorProfilerInfoCodeCache != nullptr)
+        {
+            pCorProfilerInfoCodeCache->Release();
+            _pCorProfilerInfoCodeCache = nullptr;
+        }
+
         ICorProfilerInfo5* pCorProfilerInfo = _pCorProfilerInfo;
         if (pCorProfilerInfo != nullptr)
         {
@@ -1726,7 +1733,25 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::Initialize(IUnknown* corProfilerI
     // Use managed code cache
     if (_pConfiguration->UseManagedCodeCache())
     {
-        _managedCodeCache = std::make_unique<ManagedCodeCache>(_pCorProfilerInfo, _metricsRegistry);
+        if (!_pRuntimeInfo->IsDotnetFramework())
+        {
+            HRESULT hr = corProfilerInfoUnk->QueryInterface(__uuidof(ICorProfilerInfo9), (void**)&_pCorProfilerInfoCodeCache);
+            if (FAILED(hr))
+            {
+                Log::Warn("Failed to get ICorProfilerInfo9: 0x", std::hex, hr, std::dec, ".");
+                _pCorProfilerInfoCodeCache = nullptr;
+            }
+        }
+
+        if (_pCorProfilerInfoCodeCache != nullptr)
+        {
+            _managedCodeCache = std::make_unique<ManagedCodeCache>(_pCorProfilerInfoCodeCache, _metricsRegistry);
+        }
+        else
+        {
+            _managedCodeCache = std::make_unique<ManagedCodeCache>(_pCorProfilerInfo, _metricsRegistry);
+        }
+
         if (!_managedCodeCache->Initialize())
         {
             Log::Error("Failed to initialize managed code cache. The profiler will not run.");
@@ -2294,6 +2319,12 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::ModuleUnloadStarted(ModuleID modu
 
 HRESULT STDMETHODCALLTYPE CorProfilerCallback::ModuleUnloadFinished(ModuleID moduleId, HRESULT hrStatus)
 {
+    EngineActiveGuard engineGuard(_isInitialized, _engineLifetimeMutex, _isServicesShutdown);
+    if (!engineGuard.IsActive())
+    {
+        return S_OK;
+    }
+
     if (_managedCodeCache != nullptr)
     {
         _managedCodeCache->RemoveModule(moduleId);
@@ -2338,9 +2369,15 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::JITCompilationStarted(FunctionID 
 
 HRESULT STDMETHODCALLTYPE CorProfilerCallback::JITCompilationFinished(FunctionID functionId, HRESULT hrStatus, BOOL fIsSafeToBlock)
 {
+    EngineActiveGuard engineGuard(_isInitialized, _engineLifetimeMutex, _isServicesShutdown);
+    if (!engineGuard.IsActive())
+    {
+        return S_OK;
+    }
+
     if (_managedCodeCache != nullptr && SUCCEEDED(hrStatus) && !_pSsiManager->IsProfilingPermanentlyDisabled())
     {
-        _managedCodeCache->AddFunction(functionId, /*isDynamic*/ false, /*reJitId*/ 0);
+        _managedCodeCache->AddFunction(functionId, /*rejitId*/ 0, /*isDynamic*/ false);
     }
     return S_OK;
 }
@@ -2896,9 +2933,15 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::GetReJITParameters(ModuleID modul
 
 HRESULT STDMETHODCALLTYPE CorProfilerCallback::ReJITCompilationFinished(FunctionID functionId, ReJITID rejitId, HRESULT hrStatus, BOOL fIsSafeToBlock)
 {
+    EngineActiveGuard engineGuard(_isInitialized, _engineLifetimeMutex, _isServicesShutdown);
+    if (!engineGuard.IsActive())
+    {
+        return S_OK;
+    }
+
     if (_managedCodeCache != nullptr && SUCCEEDED(hrStatus) && !_pSsiManager->IsProfilingPermanentlyDisabled())
     {
-        _managedCodeCache->AddFunction(functionId, /*isDynamic*/ false, rejitId);
+        _managedCodeCache->AddFunction(functionId, rejitId, /*isDynamic*/ false);
     }
 
     return S_OK;
@@ -2941,11 +2984,17 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::DynamicMethodJITCompilationStarte
 
 HRESULT STDMETHODCALLTYPE CorProfilerCallback::DynamicMethodJITCompilationFinished(FunctionID functionId, HRESULT hrStatus, BOOL fIsSafeToBlock)
 {
+    EngineActiveGuard engineGuard(_isInitialized, _engineLifetimeMutex, _isServicesShutdown);
+    if (!engineGuard.IsActive())
+    {
+        return S_OK;
+    }
+
     if (_managedCodeCache != nullptr && SUCCEEDED(hrStatus) && !_pSsiManager->IsProfilingPermanentlyDisabled())
     {
         // The CLR calls this callback (and not JITCompilationFinished) for every
         // dynamic method, so no need to ask it if the function is dynamic or not.
-        _managedCodeCache->AddFunction(functionId, /*isDynamic*/ true, /*reJitId*/ 0);
+        _managedCodeCache->AddFunction(functionId, /*rejitId*/ 0, /*isDynamic*/ true);
     }
     return S_OK;
 }

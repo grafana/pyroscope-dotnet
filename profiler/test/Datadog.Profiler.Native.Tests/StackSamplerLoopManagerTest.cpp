@@ -22,6 +22,7 @@
 #include <string>
 #endif
 
+using namespace std::chrono_literals;
 using ::testing::Return;
 
 // These tests cover the fix for a shutdown-time SEGV in StackSamplerLoop::CodeHotspotIteration():
@@ -94,14 +95,14 @@ namespace
 
 TEST(StackSamplerLoopManagerTest, StartFailsCleanlyWhenStackSamplerLoopWasNeverWiredIn)
 {
-    MockProfilerInfo profilerInfo;
-    auto [configHolder, config] = CreateConfiguration();
+    testing::NiceMock<MockProfilerInfo> profilerInfo;
+    testing::NiceMock<MockConfiguration> config;
     ThreadsCpuManager threadsCpuManager;
     MetricsRegistry metricsRegistry;
 
     StackSamplerLoopManager manager(
         &profilerInfo, nullptr /*metricsSender*/, nullptr /*clrLifetime*/,
-        &threadsCpuManager, nullptr /*stackFramesCollector*/, metricsRegistry, configHolder.get());
+        &threadsCpuManager, nullptr /*stackFramesCollector*/, metricsRegistry, &config);
 
     // SetStackSamplerLoop() is deliberately never called. Before the fix, a mistake like this
     // (e.g. dropping the wiring call in a future refactor of CorProfilerCallback::
@@ -117,8 +118,8 @@ TEST(StackSamplerLoopManagerTest, StartFailsCleanlyWhenStackSamplerLoopWasNeverW
 // deterministically - a small-but-nonzero timeout would race the readiness handshake (SCP-1413).
 TEST(StackSamplerLoopManagerTest, StartFailsWithoutWaitingWhenWatcherStartTimeoutIsZero)
 {
-    MockProfilerInfo profilerInfo;
-    auto [configHolder, config] = CreateConfiguration();
+    testing::NiceMock<MockProfilerInfo> profilerInfo;
+    testing::NiceMock<MockConfiguration> config;
     StubOutSamplingConfig(config);
     config.WatcherStartTimeout = 0ms;
 
@@ -128,10 +129,10 @@ TEST(StackSamplerLoopManagerTest, StartFailsWithoutWaitingWhenWatcherStartTimeou
     MetricsRegistry metricsRegistry;
 
     StackSamplerLoopManager manager(
-        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry, configHolder.get());
+        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry, &config);
 
     StackSamplerLoop stackSamplerLoop(
-        &profilerInfo, configHolder.get(), nullptr, &manager, &threadsCpuManager,
+        &profilerInfo, &config, nullptr, &manager, &threadsCpuManager,
         &managedThreadList, &codeHotspotThreadList, nullptr, nullptr, metricsRegistry);
 
     // wired in correctly, so this is not the StartFailsCleanlyWhenStackSamplerLoopWasNeverWiredIn case
@@ -143,8 +144,8 @@ TEST(StackSamplerLoopManagerTest, StartFailsWithoutWaitingWhenWatcherStartTimeou
 
 TEST(StackSamplerLoopManagerTest, StackSamplerLoopStartsAndStopsIndependentlyOfTheManager)
 {
-    MockProfilerInfo profilerInfo;
-    auto [configHolder, config] = CreateConfiguration();
+    testing::NiceMock<MockProfilerInfo> profilerInfo;
+    testing::NiceMock<MockConfiguration> config;
     StubOutSamplingConfig(config);
 
     ThreadsCpuManager threadsCpuManager;
@@ -158,10 +159,10 @@ TEST(StackSamplerLoopManagerTest, StackSamplerLoopStartsAndStopsIndependentlyOfT
     // independence this fix is meant to provide (previously, StackSamplerLoop had no lifecycle of
     // its own to test - it was entirely internal to StackSamplerLoopManager).
     StackSamplerLoopManager manager(
-        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry, configHolder.get());
+        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry, &config);
 
     StackSamplerLoop stackSamplerLoop(
-        &profilerInfo, configHolder.get(), nullptr /*stackFramesCollector*/, &manager,
+        &profilerInfo, &config, nullptr /*stackFramesCollector*/, &manager,
         &threadsCpuManager, &managedThreadList, &codeHotspotThreadList,
         nullptr /*wallTimeCollector*/, nullptr /*cpuTimeCollector*/, metricsRegistry);
 
@@ -173,8 +174,8 @@ TEST(StackSamplerLoopManagerTest, StackSamplerLoopStartsAndStopsIndependentlyOfT
 
 TEST(StackSamplerLoopManagerTest, FullLifecycleMatchesStartServicesAndStopServicesOrdering)
 {
-    MockProfilerInfo profilerInfo;
-    auto [configHolder, config] = CreateConfiguration();
+    testing::NiceMock<MockProfilerInfo> profilerInfo;
+    testing::NiceMock<MockConfiguration> config;
     StubOutSamplingConfig(config);
 
     ThreadsCpuManager threadsCpuManager;
@@ -183,10 +184,10 @@ TEST(StackSamplerLoopManagerTest, FullLifecycleMatchesStartServicesAndStopServic
     MetricsRegistry metricsRegistry;
 
     StackSamplerLoopManager manager(
-        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry, configHolder.get());
+        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry, &config);
 
     StackSamplerLoop stackSamplerLoop(
-        &profilerInfo, configHolder.get(), nullptr, &manager, &threadsCpuManager,
+        &profilerInfo, &config, nullptr, &manager, &threadsCpuManager,
         &managedThreadList, &codeHotspotThreadList, nullptr, nullptr, metricsRegistry);
 
     manager.SetStackSamplerLoop(&stackSamplerLoop);
@@ -229,8 +230,8 @@ TEST(StackSamplerLoopManagerTest, FullLifecycleMatchesStartServicesAndStopServic
 
 TEST(StackSamplerLoopManagerTest, StackSamplerLoopKeepsSamplingAfterRestart)
 {
-    MockProfilerInfo profilerInfo;
-    auto [configHolder, config] = CreateConfiguration();
+    testing::NiceMock<MockProfilerInfo> profilerInfo;
+    testing::NiceMock<MockConfiguration> config;
     StubOutSamplingConfig(config);
     // With empty thread lists a wall-time iteration samples nothing, but it still records its
     // duration in this internal metric, which makes running iterations observable.
@@ -243,10 +244,10 @@ TEST(StackSamplerLoopManagerTest, StackSamplerLoopKeepsSamplingAfterRestart)
     MetricsRegistry metricsRegistry;
 
     StackSamplerLoopManager manager(
-        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry, configHolder.get());
+        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry, &config);
 
     StackSamplerLoop stackSamplerLoop(
-        &profilerInfo, configHolder.get(), nullptr, &manager, &threadsCpuManager,
+        &profilerInfo, &config, nullptr, &manager, &threadsCpuManager,
         &managedThreadList, &codeHotspotThreadList, nullptr, nullptr, metricsRegistry);
 
     manager.SetStackSamplerLoop(&stackSamplerLoop);
@@ -276,19 +277,19 @@ TEST(StackSamplerLoopManagerTest, StackSamplerLoopKeepsSamplingAfterRestart)
 #ifdef LINUX
 TEST(StackSamplerLoopManagerTest, WatcherKeepsRunningAfterRestart)
 {
-    MockProfilerInfo profilerInfo;
+    testing::NiceMock<MockProfilerInfo> profilerInfo;
     ThreadsCpuManager threadsCpuManager;
     MetricsRegistry metricsRegistry;
-    auto [configHolder, config] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> config;
     StubOutSamplingConfig(config);
 
     StackSamplerLoopManager manager(
-        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry, configHolder.get());
+        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry, &config);
 
     ManagedThreadList managedThreadList(nullptr);
     ManagedThreadList codeHotspotThreadList(nullptr);
     StackSamplerLoop stackSamplerLoop(
-        &profilerInfo, configHolder.get(), nullptr, &manager, &threadsCpuManager,
+        &profilerInfo, &config, nullptr, &manager, &threadsCpuManager,
         &managedThreadList, &codeHotspotThreadList, nullptr, nullptr, metricsRegistry);
     manager.SetStackSamplerLoop(&stackSamplerLoop);
 

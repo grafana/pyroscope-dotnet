@@ -208,7 +208,7 @@ TEST(FormatFrameTest, DoesNotContainPipeDelimitedMarkers)
 // not resolved so RawSampleTransformer drops it from the sample.
 TEST(FrameStoreNativeIpTest, GetFrame_NoCache_NativeIp_ReturnsNotResolvedAndDropped)
 {
-    auto mockProfiler = MockProfilerInfo{};
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
 
     EXPECT_CALL(mockProfiler, GetFunctionFromIP(_, _))
         .WillRepeatedly(Return(E_FAIL));
@@ -239,7 +239,7 @@ TEST(FrameStoreNativeIpTest, GetFrame_NoCache_NativeIp_ReturnsNotResolvedAndDrop
 // FrameStore was returning isResolved == true for InvalidFunctionId.
 TEST(FrameStoreNativeIpTest, GetFrame_WithCache_NativeIp_ReturnsNotResolvedAndDropped)
 {
-    auto mockProfiler = MockProfilerInfo{};
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
 
     // Empty cache => any IP resolves to InvalidFunctionId (there are no registered
     // JIT ranges and no R2R modules), which is exactly the "native IP" case.
@@ -278,7 +278,7 @@ TEST(FrameStoreNativeIpTest, GetFrame_WithCache_NativeIp_ReturnsNotResolvedAndDr
 // GoogleTest forbids mixing TEST and TEST_F within the same suite.
 TEST(FrameStoreNativeIpTest, GetFrame_WithCache_DynamicMethod_ReturnsNotResolvedAndDropped)
 {
-    auto mockProfiler = MockProfilerInfo{};
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
 
     const FunctionID dynamicFuncId = 0xD1;
     const uintptr_t codeStart = 0x20000;
@@ -299,7 +299,7 @@ TEST(FrameStoreNativeIpTest, GetFrame_WithCache_DynamicMethod_ReturnsNotResolved
     MetricsRegistry metricsRegistry;
     auto cache = std::make_unique<ManagedCodeCache>(&mockProfiler, metricsRegistry);
     cache->Initialize();
-    cache->AddFunction(dynamicFuncId, /*isDynamic*/ true, /*reJitId*/ 0);
+    cache->AddFunction(dynamicFuncId, /*isDynamic*/ true);
 
     FrameStore frameStore(
         /*pCorProfilerInfo*/ &mockProfiler,
@@ -334,7 +334,7 @@ TEST(FrameStoreNativeIpTest, GetFrame_WithCache_DynamicMethod_ReturnsNotResolved
 // and "cache returned InvalidFunctionId" (native, drop the frame).
 TEST(FrameStoreNativeIpTest, GetFrame_WithCache_CachedPathNullopt_ReturnsResolvedPlaceholder)
 {
-    auto mockProfiler = MockProfilerInfo{};
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
 
     MetricsRegistry metricsRegistry;
     auto cache = std::make_unique<ManagedCodeCache>(&mockProfiler, metricsRegistry);

@@ -112,7 +112,7 @@ TEST(WallTimeProviderTest, CheckNoMissingSample)
     auto frameStore = FrameStoreHelper(true, "Frame", 1);
     auto appDomainStore = AppDomainStoreHelper(2);
     auto valueTypeProvider = SampleValueTypeProvider();
-    MockRuntimeIdStore runtimeIdStore;
+    testing::NiceMock<MockRuntimeIdStore> runtimeIdStore;
 
     std::string expectedRuntimeId = "MyRid";
     EXPECT_CALL(runtimeIdStore, GetId(::testing::_)).WillRepeatedly(::testing::Return(expectedRuntimeId.c_str()));
@@ -140,7 +140,7 @@ TEST(WallTimeProviderTest, CheckAppDomainInfoAndRuntimeId)
     auto frameStore = FrameStoreHelper(true, "Frame", 1);
     auto appDomainStore = AppDomainStoreHelper(2);
     auto valueTypeProvider = SampleValueTypeProvider();
-    MockRuntimeIdStore runtimeIdStore;
+    testing::NiceMock<MockRuntimeIdStore> runtimeIdStore;
 
     std::string firstExpectedRuntimeId = "MyRid";
     EXPECT_CALL(runtimeIdStore, GetId(static_cast<AppDomainID>(1))).WillRepeatedly(::testing::Return(firstExpectedRuntimeId.c_str()));
@@ -232,7 +232,7 @@ TEST(WallTimeProviderTest, CheckFrames)
     auto frameStore = FrameStoreHelper(true, "Frame", 4);
     auto appDomainStore = AppDomainStoreHelper(1);
     auto valueTypeProvider = SampleValueTypeProvider();
-    MockRuntimeIdStore runtimeIdStore;
+    testing::NiceMock<MockRuntimeIdStore> runtimeIdStore;
 
     std::string expectedRuntimeId = "MyRid";
     EXPECT_CALL(runtimeIdStore, GetId(static_cast<AppDomainID>(1))).WillRepeatedly(::testing::Return(expectedRuntimeId.c_str()));
@@ -292,7 +292,7 @@ TEST(WallTimeProviderTest, CheckValuesAndTimestamp)
     auto frameStore = FrameStoreHelper(true, "Frame", 1);
     auto appDomainStore = AppDomainStoreHelper(1);
     auto valueTypeProvider = SampleValueTypeProvider();
-    MockRuntimeIdStore runtimeIdStore;
+    testing::NiceMock<MockRuntimeIdStore> runtimeIdStore;
 
     std::string expectedRuntimeId = "MyRid";
     EXPECT_CALL(runtimeIdStore, GetId(::testing::_)).WillRepeatedly(::testing::Return(expectedRuntimeId.c_str()));
