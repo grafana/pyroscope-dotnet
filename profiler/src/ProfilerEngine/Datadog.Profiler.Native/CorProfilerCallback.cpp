@@ -976,6 +976,14 @@ void CorProfilerCallback::StartEtwSession()
         return;
     }
 
+    // StopEtwSession() is only called for a permanent stop (delayed start failure or shutdown).
+    // A concurrent ThreadCreated() or OnStartDelayedProfiling() must not restart the session afterwards:
+    // the providers it delivers events to are about to be destroyed.
+    if (_isEtwSessionStopped)
+    {
+        return;
+    }
+
     if (_isETWStarted)
     {
         Log::Warn("ETW communication is already started.");
@@ -1004,6 +1012,9 @@ void CorProfilerCallback::StartEtwSession()
 void CorProfilerCallback::StopEtwSession()
 {
     std::lock_guard<std::mutex> lock(_etwLifetimeMutex);
+
+    // one-way latch: the session must never be started again (see StartEtwSession())
+    _isEtwSessionStopped = true;
 
     if (!_isETWStarted || (_pEtwEventsManager == nullptr))
     {

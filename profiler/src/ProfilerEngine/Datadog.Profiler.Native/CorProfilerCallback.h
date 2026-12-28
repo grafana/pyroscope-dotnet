@@ -343,6 +343,7 @@ private :
     std::unique_ptr<IEtwEventsManager> _pEtwEventsManager = nullptr;
     std::atomic<bool> _isETWStarted{false};
     std::mutex _etwLifetimeMutex; // serializes ETW start/stop (ThreadCreated vs. delayed start vs. shutdown)
+    bool _isEtwSessionStopped = false; // guarded by _etwLifetimeMutex; set once the session is stopped for good
     MemoryResourceManager _memoryResourceManager;
 
     std::unique_ptr<ISsiManager> _pSsiManager = nullptr;
