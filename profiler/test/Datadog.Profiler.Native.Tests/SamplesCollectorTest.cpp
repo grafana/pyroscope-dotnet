@@ -302,13 +302,21 @@ TEST(SamplesCollectorTest, MustExportAfterStop)
 
     auto [exporter, mockExporter] = CreateExporter();
 
-    // the provider and exporter are supposed to be called once AFTER Stop();
-    // the number of 60ms collection ticks during the sleep below varies under load
-    EXPECT_CALL(mockExporter, Add(_)).Times(AtLeast(1));
+    // The worker can collect more than once before Stop, so Add has no fixed count.
+    int addCount = 0;
+    int exportCount = 0;
+    EXPECT_CALL(mockExporter, Add(_))
+        .WillRepeatedly(Invoke([&addCount](std::shared_ptr<Sample> const&) {
+            ++addCount;
+        }));
     // periodic exports are aligned to wall-clock multiples of the upload interval,
     // so one may fire during the sleep below if a boundary is crossed
     EXPECT_CALL(mockExporter, Export(_, _, false)).Times(AnyNumber()).WillRepeatedly(Return(true));
-    EXPECT_CALL(mockExporter, Export(_, _, true)).Times(1).WillOnce(Return(true));
+    EXPECT_CALL(mockExporter, Export(_, _, true))
+        .WillRepeatedly(Invoke([&exportCount](ProfileTime&, ProfileTime&, bool) {
+            ++exportCount;
+            return true;
+        }));
 
     auto metricsSender = MockMetricsSender();
     auto threadsCpuManagerHelper = ThreadsCpuManagerHelper();
@@ -326,8 +334,17 @@ TEST(SamplesCollectorTest, MustExportAfterStop)
 
     collector.Stop();
 
-    // Stop() is supposed call Export one last time
+    ASSERT_EQ(exportCount, 1);
     ASSERT_TRUE(metricsSender.WasCounterCalled());
+
+    auto addCountAfterStop = addCount;
+    auto exportCountAfterStop = exportCount;
+
+    // Nothing signals "no further calls"; wait longer than CollectingPeriod.
+    std::this_thread::sleep_for(200ms);
+
+    ASSERT_EQ(addCount, addCountAfterStop);
+    ASSERT_EQ(exportCount, exportCountAfterStop);
 }
 
 TEST(SamplesCollectorTest, MustNotFailWhenAddingSampleThrows)
