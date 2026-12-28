@@ -42,7 +42,10 @@ branch. Always do steps 1-3. Use steps 4 and 5 for whatever the user didn't prov
    - each version is higher than the one below it, and the lowest is higher than the
      highest version on `main`
 
-   If they don't, stop and report which PR is wrong.
+   Also, the highest one's branch must be named `dd_fork_update/<version>`. PRs stacked on
+   any other branch (e.g. `kk/fork-update-*` from an older version of this skill) get no CI.
+
+   If any of this is not the case, stop and report which PR is wrong.
 
 4. **Base:** the branch of the highest open merge PR, as `upstream/<branch>`. If there are
    none, `upstream/main`.
@@ -71,7 +74,9 @@ previous one.
 - Merge the stack from the bottom up, with merge commits, never squash.
 - When the bottom PR is merged, set the base of the next one to `main`
   (`gh api -X PATCH repos/grafana/pyroscope-dotnet/pulls/<n> -f base=main`), then merge
-  `upstream/main` into its branch and push. Changing the base alone does not start CI.
+  `upstream/main` into its branch and push. Changing the base alone does not start CI, so
+  also do the merge and push if the base is already `main`: GitHub changes it by itself
+  when the merged branch is deleted. Don't merge the PR before the new CI run passes.
 - When a branch in the stack gets new commits, merge it into the branch above it, and so
   on up the stack. Never rebase.
 
@@ -106,8 +111,8 @@ related to the tracer, Azure CI, upstream demos, or upstream .github workflows, 
 - Never create PRs or push to the DataDog repo. All PRs must be opened in
   `grafana/pyroscope-dotnet`, targeting `main` or the `dd_fork_update/*` branch below.
 - Never rebase or rewrite history. The only allowed destructive operations are
-  `--amend` and `--force-push` on the merge commit created in step 5, and only until
-  its PR is open.
+  `--amend` and `git push --force` on the `dd_fork_update/<version>` branch being
+  created, and only until its PR is open.
 - Only push to `dd_fork_update/*` branches (or the existing branch of an open merge PR,
   when updating the stack) — never to `main`.
 
@@ -125,18 +130,17 @@ related to the tracer, Azure CI, upstream demos, or upstream .github workflows, 
       git rev-parse --verify "<ref>^{commit}"
       ```
 
-   b. **Check that no open PR uses the branch name.** The next step deletes that branch,
-      which would close its PR and break every PR stacked on it.
+   b. **Check that no open PR uses the branch name.** This merge replaces that branch,
+      which would overwrite its PR and break every PR stacked on it.
       ```
       gh api --paginate "repos/grafana/pyroscope-dotnet/pulls?state=open&per_page=100" --jq '.[] | select(.head.ref == "dd_fork_update/<version>" or .base.ref == "dd_fork_update/<version>") | .html_url'
       ```
       Continue only if this succeeds and prints nothing. Never skip this check.
 
-   c. Create the branch. If it is left over from an earlier attempt, locally or on the
-      remote, delete it first (`git branch -D dd_fork_update/<version>`,
-      `git push origin --delete dd_fork_update/<version>`).
+   c. Create the branch. This also resets a local branch left over from an earlier attempt.
+      Leave a leftover remote branch alone: step 8 replaces it.
       ```
-      git checkout --no-track -b dd_fork_update/<version> <base>
+      git checkout --no-track -B dd_fork_update/<version> <base>
       ```
 
    d. Start the merge. It exits with an error because of conflicts, which is expected:
@@ -153,12 +157,13 @@ related to the tracer, Azure CI, upstream demos, or upstream .github workflows, 
 
    f. Keep our deletions, where we deleted a file and upstream changed it:
       ```
-      git status --porcelain | grep '^DU ' | cut -c4- | xargs -r git rm -fq
+      git status --porcelain | grep '^DU ' | cut -c4- | git rm -fq --pathspec-from-file=-
       ```
+      Here and in the next step, `No pathspec was given` means there is nothing to remove.
 
    g. Remove files that upstream added under `.github` and `.claude`:
       ```
-      git diff --cached --name-only --diff-filter=A -- .github .claude | xargs -r git rm -fq
+      git diff --cached --name-only --diff-filter=A -- .github .claude | git rm -fq --pathspec-from-file=-
       ```
 
    h. If `.github/CODEOWNERS` exists, keep our version:
@@ -177,14 +182,16 @@ related to the tracer, Azure CI, upstream demos, or upstream .github workflows, 
    - Resolve CMake-related conflicts first (`CMakeLists.txt`, `*.cmake` files)
    - Then verify cmake configures successfully:
      ```
-     export no_proxy="${no_proxy:+$no_proxy,}github.com,codeload.github.com,githubusercontent.com,objects.githubusercontent.com,release-assets.githubusercontent.com"
-     export NO_PROXY="$no_proxy"
-     CXX=clang++ CC=clang cmake -G "Unix Makefiles" -S . -B _merge_datadog_build
+     cmake -G "Unix Makefiles" -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -S . -B _merge_datadog_build
      ```
-     Run all three lines in one command. The `no_proxy` lines are for Claude Code cloud
-     sessions, whose GitHub proxy returns 403 for archives that CMake's FetchContent
-     downloads (e.g. GoogleTest). They need an environment that allows direct network
-     access, and are not needed elsewhere.
+     If downloading GoogleTest fails with a 403, the session's proxy doesn't allow GitHub
+     archives. Clone it with git instead, outside the repo, at the commit named in
+     `build/cmake/FindGoogleTest.cmake`:
+     ```
+     git clone https://github.com/google/googletest <dir>
+     git -C <dir> checkout <commit>
+     ```
+     Then run the cmake command again with `-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=<dir>`.
 
      Fix any cmake errors before proceeding to other conflicts.
 
@@ -257,6 +264,10 @@ related to the tracer, Azure CI, upstream demos, or upstream .github workflows, 
     `gh pr` commands need GraphQL, which is not available in Claude Code cloud sessions.
     ```
     git push -u origin dd_fork_update/<version>
+    ```
+    If the push is rejected because the remote branch is left over from an earlier attempt,
+    repeat the check in step 1b, then push with `--force`.
+    ```
     gh api repos/grafana/pyroscope-dotnet/pulls -F draft=true -f base=<base-branch> -f head=dd_fork_update/<version> -f title="merge datadog <tag>" -F body=@<file> --jq '.number, .html_url'
     gh api repos/grafana/pyroscope-dotnet/issues/<number>/labels -f "labels[]=datadog-merge"
     ```
