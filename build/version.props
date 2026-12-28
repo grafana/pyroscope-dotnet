@@ -6,24 +6,28 @@
     so update DD_VersionPrefix here on every Datadog merge.
     Native (.vcxproj) projects import build/DdVersion.props instead, which imports this file.
 
-    Keep exactly one DD_VersionPrefix element in this file, and never write its opening and closing
-    tags anywhere else - not even in a comment. build/cmake/DdVersion.cmake locates the version by
-    matching those tags textually.
+    Keep exactly one DD_VersionPrefix and one DD_VersionSuffix element in this file, and never write
+    their opening and closing tags anywhere else - not even in a comment. build/cmake/DdVersion.cmake
+    locates them by matching those tags textually.
   -->
   <PropertyGroup>
     <!-- The version currently under development on this branch. Three parts, numeric only. -->
-    <DD_VersionPrefix>3.57.0</DD_VersionPrefix>
+    <DD_VersionPrefix>3.58.0</DD_VersionPrefix>
 
-    <!-- true if this version should publish as X.Y.Z-prerelease. Almost always false. -->
-    <DD_IsPrerelease>false</DD_IsPrerelease>
+    <!-- The semver prerelease suffix, including its leading '-' (e.g. -prerelease), or empty for a
+         release. Almost always empty. Any suffix makes this version a prerelease. Native code
+         receives it as the DD_VERSION_SUFFIX definition. -->
+    <DD_VersionSuffix></DD_VersionSuffix>
   </PropertyGroup>
 
   <PropertyGroup>
-    <DD_SemVer>$(DD_VersionPrefix)</DD_SemVer>
-    <DD_SemVer Condition="'$(DD_IsPrerelease)' == 'true'">$(DD_VersionPrefix)-prerelease</DD_SemVer>
+    <!-- The version the SDK reports everywhere: telemetry, headers, metrics, logs, crash reports and
+         profiles. The native tracer and Datadog.Trace also compare it to detect mismatched versions. -->
+    <DD_SemanticVersion>$(DD_VersionPrefix)$(DD_VersionSuffix)</DD_SemanticVersion>
 
-    <!-- The native tracer and the managed loader both resolve Datadog.Trace by this exact strong
-         name, so the revision stays at zero. -->
+    <!-- The four-part assembly version, and so the version of Datadog.Trace's strong name. It is the
+         same for a prerelease and the release with the same X.Y.Z, so never report it or compare it:
+         use DD_SemanticVersion instead. -->
     <DD_AssemblyVersion>$(DD_VersionPrefix).0</DD_AssemblyVersion>
   </PropertyGroup>
 
