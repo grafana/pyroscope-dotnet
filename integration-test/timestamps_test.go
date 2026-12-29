@@ -52,8 +52,7 @@ func runProfileTimestampsTest(t *testing.T, interval time.Duration, extraEnv map
 	server := startPyroscopeImage(t, dockertest.CreateNetwork(t), deduplicatingPyroscopeImage)
 	service := fmt.Sprintf("timestamps-%s", interval)
 
-	// Start both instances in the same wall-clock interval. They take a
-	// moment to start, so they start at different times.
+	// Start both instances in the same wall-clock interval, but at different times.
 	receivers := []*pushReceiver{startPushReceiver(t), startPushReceiver(t)}
 	// The series of both instances are identical, but the stacks tell them apart.
 	endpoints := []string{"/instance/a", "/instance/b"}
@@ -62,6 +61,9 @@ func runProfileTimestampsTest(t *testing.T, interval time.Duration, extraEnv map
 	now := time.Now()
 	time.Sleep(now.Truncate(interval).Add(interval + time.Second).Sub(now))
 	for i, receiver := range receivers {
+		if i > 0 {
+			time.Sleep(300 * time.Millisecond)
+		}
 		apps[i] = startTimestampsApp(t, service, receiver.url, extraEnv)
 	}
 	for i, app := range apps {
