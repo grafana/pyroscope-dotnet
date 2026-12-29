@@ -9,6 +9,7 @@
 #include <initializer_list>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -86,8 +87,8 @@ class ConfigurationTest : public testing::Test
 protected:
     ConfigurationTest()
     {
-        // Clear every configuration env var (and SSI helpers) so inherited DD_* from the
-        // process cannot change defaults. ScopedEnvVar restores the caller's values on teardown.
+        // Clear every configuration env var (and SSI helpers) so inherited DD_* or PYROSCOPE_* from
+        // the process cannot change defaults. ScopedEnvVar restores the caller's values on teardown.
         for (auto const* variable : {
                  &EV::ProfilerEnabled,
                  &EV::DebugLogEnabled,
@@ -166,17 +167,48 @@ protected:
                  &EV::InternalCIVisibilitySpanId,
                  &EV::WaitHandleProfilingEnabled,
                  &EV::UseManagedCodeCache,
+                 // fork-only variables
+                 &EV::PyroscopeProfilerEnabled,
+                 &EV::HeapSamplingRate,
+                 &EV::PyroscopeServerAddress,
+                 &EV::PyroscopeApplicationName,
+                 &EV::PyroscopeHTTPHeaders,
+                 &EV::PyroscopeTenantID,
+                 &EV::PyroscopeBasicAuthUser,
+                 &EV::PyroscopeBasicAuthPassword,
+                 &EV::PyroscopeProxy,
+                 &EV::AllocationTypeLeafEnabled,
                  &_injectForce,
                  &_telemetryForwarderPath})
         {
-            _isolatedVariables.push_back(std::make_unique<ScopedEnvVar>(*variable));
+            Isolate(*variable);
+
+            // shared::GetEnvironmentValue falls back from DD_<NAME> to <NAME> and then to PYROSCOPE_<NAME>:
+            // clear those aliases too, or a PYROSCOPE_* variable from the caller still changes the defaults.
+            if (variable->rfind(WStr("DD_"), 0) == 0)
+            {
+                auto const suffix = variable->substr(3);
+                Isolate(suffix);
+                Isolate(WStr("PYROSCOPE_") + suffix);
+            }
         }
     }
 
 private:
+    // Each name is isolated once: a second ScopedEnvVar on the same name would see it unset and,
+    // depending on the destruction order, unset it again after the first one restored it.
+    void Isolate(const shared::WSTRING& name)
+    {
+        if (_isolatedNames.insert(name).second)
+        {
+            _isolatedVariables.push_back(std::make_unique<ScopedEnvVar>(name));
+        }
+    }
+
     inline static const shared::WSTRING _injectForce = WStr("DD_INJECT_FORCE");
     inline static const shared::WSTRING _telemetryForwarderPath = WStr("DD_TELEMETRY_FORWARDER_PATH");
 
+    std::set<shared::WSTRING> _isolatedNames;
     std::vector<std::unique_ptr<ScopedEnvVar>> _isolatedVariables;
 };
 
