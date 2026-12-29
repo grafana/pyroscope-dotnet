@@ -189,9 +189,28 @@ func freePort(t *testing.T) int {
 }
 
 // startHostApp runs the published rideshare app as a host process under the
-// prebuilt Windows profiler and waits for /healthz. Mirrors the env baked
-// into integration-test.Dockerfile (and its -with-otel variant).
+// prebuilt Windows profiler and waits for /healthz.
 func startHostApp(t *testing.T, version string, otel bool, svcName, serverAddress string, extraEnv map[string]string) string {
+	t.Helper()
+	baseURL, output := launchHostApp(t, version, otel, svcName, serverAddress, extraEnv)
+	deadline := time.Now().Add(120 * time.Second)
+	client := &http.Client{Timeout: 2 * time.Second}
+	for time.Now().Before(deadline) {
+		if resp, err := client.Get(baseURL + "/healthz"); err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return baseURL
+			}
+		}
+		time.Sleep(time.Second)
+	}
+	t.Fatalf("rideshare.exe did not become healthy; output (tail):\n%s", tailLines(output.String(), 60))
+	return ""
+}
+
+// launchHostApp is startHostApp without the wait. Mirrors the env baked into
+// integration-test.Dockerfile (and its -with-otel variant).
+func launchHostApp(t *testing.T, version string, otel bool, svcName, serverAddress string, extraEnv map[string]string) (string, *syncBuffer) {
 	t.Helper()
 	profDir := windowsProfilerDir(t)
 	profilerDLL := filepath.Join(profDir, "Pyroscope.Profiler.Native.dll")
@@ -259,20 +278,7 @@ func startHostApp(t *testing.T, version string, otel bool, svcName, serverAddres
 		}
 	})
 
-	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
-	deadline := time.Now().Add(120 * time.Second)
-	client := &http.Client{Timeout: 2 * time.Second}
-	for time.Now().Before(deadline) {
-		if resp, err := client.Get(baseURL + "/healthz"); err == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				return baseURL
-			}
-		}
-		time.Sleep(time.Second)
-	}
-	t.Fatalf("rideshare.exe did not become healthy; output (tail):\n%s", tailLines(output.String(), 60))
-	return ""
+	return fmt.Sprintf("http://127.0.0.1:%d", port), &output
 }
 
 type syncBuffer struct {

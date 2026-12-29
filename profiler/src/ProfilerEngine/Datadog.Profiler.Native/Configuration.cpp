@@ -546,7 +546,7 @@ std::chrono::seconds Configuration::ExtractUploadInterval()
 {
     auto r = shared::GetEnvironmentValue(EnvironmentVariables::UploadInterval);
     int32_t interval;
-    if (TryParse(r, interval))
+    if (TryParse(r, interval) && interval > 0)
     {
         return std::chrono::seconds(interval);
     }

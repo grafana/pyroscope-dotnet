@@ -202,6 +202,16 @@ TEST_F(ConfigurationTest, CheckUploadIntervalWhenVariableIsSet)
     ASSERT_EQ(200s, configuration.GetUploadInterval());
 }
 
+TEST_F(ConfigurationTest, CheckDefaultUploadIntervalWhenVariableIsNotPositive)
+{
+    for (auto value : {WStr("0"), WStr("-1")})
+    {
+        EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::UploadInterval, value);
+        auto configuration = Configuration{};
+        ASSERT_EQ(15s, configuration.GetUploadInterval());
+    }
+}
+
 TEST_F(ConfigurationTest, CheckDefaultSiteInDevMode)
 {
     unsetenv(EnvironmentVariables::Site);
