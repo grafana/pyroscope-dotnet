@@ -49,6 +49,7 @@ private:
 
     void SamplesWork();
     void ExportWork();
+    void ExportInterval(bool lastCall);
     void CollectSamples(std::forward_list<std::pair<ISamplesProvider*, uint64_t>>& samplesProviders);
     void SendHeartBeatMetric(bool success);
 
@@ -59,6 +60,8 @@ private:
     inline static std::string const SuccessfulExportsMetricName = "datadog.profiling.dotnet.operational.exports";
 
     std::chrono::seconds _uploadInterval;
+    // When the collection of the samples of the next export started.
+    ProfileTime _intervalStart;
     IThreadsCpuManager* _pThreadsCpuManager;
     std::forward_list<std::pair<ISamplesProvider*, uint64_t>> _samplesProviders;
     std::forward_list<std::pair<ISamplesProvider*, uint64_t>> _batchedSamplesProviders;

@@ -34,8 +34,13 @@ import (
 
 func startPyroscope(t *testing.T, net *dockertest.Network) string {
 	t.Helper()
+	return startPyroscopeImage(t, net, "grafana/pyroscope:2.4.1@sha256:8ade8d37ac58c20aca0054360fbcdef956a8242f48ad68e0ec67757f21d48e28")
+}
+
+func startPyroscopeImage(t *testing.T, net *dockertest.Network, image string) string {
+	t.Helper()
 	c := dockertest.StartContainer(t, dockertest.ContainerRequest{
-		Image: "grafana/pyroscope:2.4.1@sha256:8ade8d37ac58c20aca0054360fbcdef956a8242f48ad68e0ec67757f21d48e28",
+		Image: image,
 		Cmd: []string{
 			"-architecture.storage=v2",
 			"-write-path=segment-writer",
@@ -52,12 +57,16 @@ func startPyroscope(t *testing.T, net *dockertest.Network) string {
 	return fmt.Sprintf("http://%s", c.HostPort(t, "4040/tcp"))
 }
 
+func rideshareImageTag(libcType, version string, otel bool) string {
+	if otel {
+		return fmt.Sprintf("rideshare-app-%s-otel:integration-test-%s", libcType, version)
+	}
+	return fmt.Sprintf("rideshare-app-%s:integration-test-%s", libcType, version)
+}
+
 func buildAppImage(t *testing.T, libcType, version string, otel bool) string {
 	t.Helper()
-	tag := fmt.Sprintf("rideshare-app-%s:integration-test-%s", libcType, version)
-	if otel {
-		tag = fmt.Sprintf("rideshare-app-%s-otel:integration-test-%s", libcType, version)
-	}
+	tag := rideshareImageTag(libcType, version, otel)
 	dockertest.BuildImage(t, dockertest.BuildRequest{
 		Context:    repoRoot(),
 		Dockerfile: filepath.Join(repoRoot(), appDockerfile(otel)),
