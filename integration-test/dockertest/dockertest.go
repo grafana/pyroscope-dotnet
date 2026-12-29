@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -90,9 +91,13 @@ func WaitForPort(port string, timeout time.Duration) *WaitStrategy {
 	return &WaitStrategy{typ: "tcp", port: port, timeout: timeout}
 }
 
+// networkCount keeps the names of networks unique: parallel tests can read the
+// same time from the coarse Windows clock.
+var networkCount atomic.Int64
+
 func CreateNetwork(t *testing.T) *Network {
 	t.Helper()
-	name := fmt.Sprintf("test-%d", time.Now().UnixNano())
+	name := fmt.Sprintf("test-%d-%d", time.Now().UnixNano(), networkCount.Add(1))
 	runDocker(t, "network", "create", name)
 	t.Cleanup(func() { runDockerQuiet("network", "rm", name) })
 	return &Network{Name: name}
