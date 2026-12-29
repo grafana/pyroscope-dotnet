@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <stdlib.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <time.h>
@@ -68,6 +69,57 @@ WRAPPED_FUNCTION(ssize_t, send, (int, sockfd)(const void*, buf)(size_t, len)(int
 WRAPPED_FUNCTION(ssize_t, sendto, (int, sockfd)(const void*, buf)(size_t, len)(int, flags)(const struct sockaddr*, dest_addr)(socklen_t, addrlen))
 WRAPPED_FUNCTION(ssize_t, sendmsg, (int, sockfd)(const struct msghdr*, msg)(int, flags))
 
-// fortified 
-WRAPPED_FUNCTION(int, __poll_chk, (struct pollfd*, fds)(nfds_t, nfds)(int, timeout)(size_t, fdslen))
+/*
+ * Fortified poll (_FORTIFY_SOURCE): glibc-built callers reference __poll_chk instead of poll.
+ *
+ * musl has no __poll_chk, so dlsym(RTLD_NEXT, "__poll_chk") returns NULL there. A glibc-built
+ * library loaded on musl (e.g. through gcompat) still binds to this export, because the
+ * preloaded wrapper comes first: fall back to poll, after the same bounds check as glibc
+ * (debug/poll_chk.c), instead of calling NULL. This mirrors __dd_dlsym_next for the *64
+ * wrappers in filesystem_operations.c.
+ */
+static int __dd_poll_chk_fallback(struct pollfd* fds, nfds_t nfds, int timeout, size_t fdslen)
+{
+    if (fdslen / sizeof(*fds) < nfds)
+    {
+        // glibc calls __chk_fail here, which aborts
+        abort();
+    }
+
+    if (__dd_real_poll == NULL)
+    {
+        __dd_real_poll = __dd_dlsym(RTLD_NEXT, "poll");
+    }
+    return __dd_real_poll(fds, nfds, timeout);
+}
+
+static int (*__dd_real___poll_chk)(struct pollfd*, nfds_t, int, size_t) = NULL;
+
+static void load_symbols___poll_chk() __attribute__((constructor));
+void load_symbols___poll_chk()
+{
+    __dd_real___poll_chk = __dd_dlsym(RTLD_NEXT, "__poll_chk");
+    if (__dd_real___poll_chk == NULL)
+    {
+        __dd_real___poll_chk = __dd_poll_chk_fallback;
+    }
+}
+
+int __poll_chk(struct pollfd* fds, nfds_t nfds, int timeout, size_t fdslen)
+{
+    if (__dd_real___poll_chk == NULL)
+    {
+        load_symbols___poll_chk();
+    }
+    volatile int interrupted_by_profiler = 0;
+    __dd_set_shared_memory(&interrupted_by_profiler);
+    int rc;
+    do
+    {
+        interrupted_by_profiler = 0;
+        rc = __dd_real___poll_chk(fds, nfds, timeout, fdslen);
+    } while (is_interrupted_by_profiler(rc, errno, interrupted_by_profiler));
+    __dd_set_shared_memory(NULL);
+    return rc;
+}
 
