@@ -17,7 +17,7 @@ class ISamplesProvider;
 class Sample;
 
 
-typedef std::chrono::time_point<std::chrono::system_clock, std::chrono::milliseconds> ProfileTime;
+typedef std::chrono::time_point<std::chrono::system_clock, std::chrono::nanoseconds> ProfileTime;
 
 class IExporter
 {

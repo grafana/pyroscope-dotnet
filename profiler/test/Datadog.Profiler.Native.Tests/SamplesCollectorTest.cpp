@@ -17,6 +17,8 @@
 
 #include <chrono>
 #include <list>
+#include <utility>
+#include <vector>
 
 using ::testing::_;
 using ::testing::AnyNumber;
@@ -313,8 +315,8 @@ TEST(SamplesCollectorTest, MustExportAfterStop)
         .WillRepeatedly(Invoke([&addCount](std::shared_ptr<Sample> const&) {
             ++addCount;
         }));
-    // periodic exports are aligned to wall-clock multiples of the upload interval,
-    // so one may fire during the sleep below if a boundary is crossed
+    // the first interval has a random length,
+    // so a periodic export may fire during the sleep below
     EXPECT_CALL(mockExporter, Export(_, _, false)).Times(AnyNumber()).WillRepeatedly(Return(true));
     EXPECT_CALL(mockExporter, Export(_, _, true))
         .WillRepeatedly(Invoke([&exportCount](ProfileTime&, ProfileTime&, bool) {
@@ -424,4 +426,63 @@ TEST(SamplesCollectorTest, MustdNotAddSampleInExporterIfEmptyCallstack)
     collector.Start();
     std::this_thread::sleep_for(100ms);
     collector.Stop();
+}
+
+TEST(SamplesCollectorTest, MustExportActualCollectionTime)
+{
+    const auto uploadInterval = 1s;
+    // the threads may be scheduled late on a busy machine
+    const auto slack = 800ms;
+    auto [configuration, mockConfiguration] = CreateConfiguration();
+    EXPECT_CALL(mockConfiguration, GetUploadInterval()).Times(1).WillOnce(Return(uploadInterval));
+
+    std::vector<std::pair<ProfileTime, ProfileTime>> exports;
+    auto [exporter, mockExporter] = CreateExporter();
+    EXPECT_CALL(mockExporter, Add(_)).Times(AnyNumber());
+    EXPECT_CALL(mockExporter, Export(_, _, _))
+        .WillRepeatedly(Invoke([&exports](ProfileTime& start, ProfileTime& end, bool) {
+            exports.emplace_back(start, end);
+            return true;
+        }));
+
+    const std::string runtimeId = "MyRid";
+    FakeSamplesProvider<ISamplesProvider> samplesProvider(runtimeId, 1);
+    auto metricsSender = MockMetricsSender();
+    auto threadsCpuManagerHelper = ThreadsCpuManagerHelper();
+
+    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter, &metricsSender);
+    collector.Register(&samplesProvider);
+
+    const auto beforeStart = std::chrono::system_clock::now();
+    collector.Start();
+    const auto afterStart = std::chrono::system_clock::now();
+
+    std::this_thread::sleep_for(3500ms);
+
+    const auto beforeStop = std::chrono::system_clock::now();
+    collector.Stop();
+    const auto afterStop = std::chrono::system_clock::now();
+
+    // at least 2 periodic exports, and the one at stop time
+    ASSERT_GE(exports.size(), 3);
+
+    ASSERT_GE(exports.front().first, beforeStart);
+    ASSERT_LE(exports.front().first, afterStart);
+    ASSERT_GE(exports.back().second, beforeStop);
+    ASSERT_LE(exports.back().second, afterStop);
+
+    for (std::size_t i = 1; i < exports.size(); i++)
+    {
+        // no gap and no overlap
+        ASSERT_EQ(exports[i].first, exports[i - 1].second);
+    }
+
+    // the first interval is random and the last one is interrupted
+    ASSERT_LE(exports.front().second - exports.front().first, uploadInterval + slack);
+    for (std::size_t i = 1; i + 1 < exports.size(); i++)
+    {
+        const auto duration = exports[i].second - exports[i].first;
+        ASSERT_GE(duration, uploadInterval - slack);
+        ASSERT_LE(duration, uploadInterval + slack);
+    }
 }
