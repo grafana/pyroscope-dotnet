@@ -48,6 +48,9 @@ app.MapGet("/alloc", () =>
     return "alloc work";
 });
 
+app.MapGet("/instance/a", () => InstanceWorkload.WorkA());
+app.MapGet("/instance/b", () => InstanceWorkload.WorkB());
+
 // Example: POST /profiling?cpu=true&allocation=false&contention=true&exception=false
 app.MapPost("/profiling", (bool? cpu, bool? allocation, bool? contention, bool? exception, ILoggerFactory loggerFactory) =>
 {

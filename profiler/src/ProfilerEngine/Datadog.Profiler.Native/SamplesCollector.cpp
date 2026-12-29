@@ -8,7 +8,9 @@
 #include "OpSysTools.h"
 #include "SamplesEnumerator.h"
 
+#include <algorithm>
 #include <chrono>
+#include <random>
 
 
 using namespace std::chrono_literals;
@@ -27,13 +29,16 @@ std::ostream &operator<<(std::ostream &stream,
 }
 
 ProfileTime _time() {
-    return std::chrono::time_point_cast<std::chrono::milliseconds>(std::chrono::system_clock::now());
+    return std::chrono::time_point_cast<ProfileTime::duration>(std::chrono::system_clock::now());
 }
 
-ProfileTime truncate(
-    ProfileTime &t,
-    std::chrono::seconds &period) {
-    return t - (t.time_since_epoch() % period);
+// Profilers that start together must not upload together, so the first interval
+// has a random length in (0, interval].
+std::chrono::steady_clock::duration randomFirstInterval(std::chrono::nanoseconds interval)
+{
+    std::random_device random;
+    auto length = std::chrono::nanoseconds(std::uniform_int_distribution<int64_t>(1, interval.count())(random));
+    return std::chrono::duration_cast<std::chrono::steady_clock::duration>(length);
 }
 
 
@@ -43,6 +48,7 @@ SamplesCollector::SamplesCollector(
     IExporter* exporter,
     IMetricsSender* metricsSender) :
     _uploadInterval{configuration->GetUploadInterval()},
+    _intervalStart{},
     _pThreadsCpuManager{pThreadsCpuManager},
     _metricsSender{metricsSender},
     _exporter{exporter},
@@ -63,6 +69,7 @@ void SamplesCollector::RegisterBatchedProvider(IBatchedSamplesProvider* batchedS
 bool SamplesCollector::StartImpl()
 {
     Log::Info("Starting the samples collector");
+    _intervalStart = _time();
     _workerThread = std::thread([this]
         {
             OpSysTools::SetNativeThreadName(WorkerThreadName);
@@ -88,10 +95,7 @@ bool SamplesCollector::StopImpl()
 
     // Export the leftover samples
     CollectSamples(_samplesProviders);
-    auto now = _time();
-    auto startTime = truncate(now, _uploadInterval);
-    auto endTime = startTime + _uploadInterval;
-    Export(startTime, endTime, true);
+    ExportInterval(true);
 
     return true;
 }
@@ -119,29 +123,36 @@ void SamplesCollector::ExportWork()
 
     const auto future = _exporterThreadPromise.get_future();
 
-    auto now = _time();
-    auto startTime = truncate(now, _uploadInterval);
-    auto endTime = startTime + _uploadInterval;
-    auto sleepTime = endTime - now;
+    // Exports are paced by the steady clock. The wall clock only provides the
+    // timestamps of the profiles, they are not aligned to the upload interval.
+    auto nextExport = std::chrono::steady_clock::now() + randomFirstInterval(_uploadInterval);
 
-    while (true)
+    while (future.wait_until(nextExport) == std::future_status::timeout)
     {
-        if (future.wait_for(sleepTime) != std::future_status::timeout)
+        ExportInterval(false);
+
+        nextExport += _uploadInterval;
+        const auto now = std::chrono::steady_clock::now();
+        if (nextExport < now)
         {
-            break;
+            // The export took too long, do not catch up.
+            nextExport = now + _uploadInterval;
         }
-
-        Export(startTime, endTime);
-
-        now = _time();
-        startTime = truncate(now, _uploadInterval);
-        endTime = startTime + _uploadInterval;
-        if (now - startTime > endTime - now) {
-            startTime = endTime;
-            endTime = startTime + _uploadInterval;
-        }
-        sleepTime = endTime - now;
     }
+}
+
+void SamplesCollector::ExportInterval(bool lastCall)
+{
+    // No sample can be added between the end of the interval and the export.
+    std::lock_guard lock(_exportLock);
+
+    const auto now = _time();
+    auto startTime = _intervalStart;
+    // The wall clock may have been set back.
+    auto endTime = std::max(startTime, now);
+    _intervalStart = now;
+
+    Export(startTime, endTime, lastCall);
 }
 
 void SamplesCollector::Export(ProfileTime &startTime, ProfileTime &endTime, bool lastCall)
