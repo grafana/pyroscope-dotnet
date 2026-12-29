@@ -177,6 +177,41 @@ func TestAllocationProfileStacktraces(t *testing.T) {
 	}, allocationProfileWait, 5*time.Second)
 }
 
+// The rideshare handlers allocate inside LabelsWrapper.Do(vehicle=...): the allocation
+// samples must carry that label, from AllocationTick (before .NET 10) as well as from
+// AllocationSampled (.NET 10+).
+func TestAllocationProfileCarriesDynamicLabels(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	net := dockertest.CreateNetwork(t)
+	pyroscopeURL := startPyroscope(t, net)
+	appName := fmt.Sprintf("rideshare.alloc-labels-test.%d", time.Now().UnixNano())
+	appBaseURL := startAppWithEnv(t, net, pyroscopeURL, envLibcType(), envDotnetVersion(), false, map[string]string{
+		"PYROSCOPE_APPLICATION_NAME":             appName,
+		"PYROSCOPE_PROFILING_ENABLED":            "true",
+		"PYROSCOPE_PROFILING_ALLOCATION_ENABLED": "true",
+		"DD_PROFILING_UPLOAD_PERIOD":             "10",
+	})
+	runLoadGenerator(ctx, t, appBaseURL)
+
+	labelSelector := profileLabelSelector(
+		labelMatcher{"service_name", appName},
+		labelMatcher{"vehicle", "bike"},
+	)
+	var lastCollapsed string
+	var lastErr error
+	require.Eventually(t, func() bool {
+		lastCollapsed, lastErr = queryProfile(t, pyroscopeURL, labelSelector, allocationProfileTypeID)
+		if lastErr != nil || lastCollapsed == "" {
+			return false
+		}
+		return frameContains(lastCollapsed, "OrderService", "FindNearestVehicle")
+	}, allocationProfileWait, 5*time.Second,
+		"expected allocation samples labeled vehicle=bike under OrderService.FindNearestVehicle\n%s",
+		profileQueryDebug{collapsed: &lastCollapsed, err: &lastErr})
+}
+
 func TestAllocationTypeLeafProfileStacktraces(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

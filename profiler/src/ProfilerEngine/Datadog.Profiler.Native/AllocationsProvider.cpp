@@ -143,6 +143,9 @@ void AllocationsProvider::OnAllocation(uint32_t allocationKind,
     rawSample.AllocationSize = objectSize;
     rawSample.Address = address;
     rawSample.MethodTable = classId;
+    // AllocationTick is raised on the allocating thread: its labels apply to this allocation,
+    // as in OnAllocationSampled (.NET 10+)
+    rawSample.Tags.AsyncSafeCopy(threadInfo->GetTags());
 
     if (_addTypeAsLeaf)
     {
