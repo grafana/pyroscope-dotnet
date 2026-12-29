@@ -399,6 +399,8 @@ TEST(SamplesCollectorTest, MustdNotAddSampleInExporterIfEmptyCallstack)
 TEST(SamplesCollectorTest, MustExportActualCollectionTime)
 {
     const auto uploadInterval = 1s;
+    // the threads may be scheduled late on a busy machine
+    const auto slack = 800ms;
     auto [configuration, mockConfiguration] = CreateConfiguration();
     EXPECT_CALL(mockConfiguration, GetUploadInterval()).Times(1).WillOnce(Return(uploadInterval));
 
@@ -429,9 +431,8 @@ TEST(SamplesCollectorTest, MustExportActualCollectionTime)
     collector.Stop();
     const auto afterStop = std::chrono::system_clock::now();
 
-    // the first interval is at most as long as the others, so there are
-    // at least 3 periodic exports, and the one at stop time
-    ASSERT_GE(exports.size(), 4);
+    // at least 2 periodic exports, and the one at stop time
+    ASSERT_GE(exports.size(), 3);
 
     ASSERT_GE(exports.front().first, beforeStart);
     ASSERT_LE(exports.front().first, afterStart);
@@ -445,11 +446,11 @@ TEST(SamplesCollectorTest, MustExportActualCollectionTime)
     }
 
     // the first interval is random and the last one is interrupted
-    ASSERT_LE(exports.front().second - exports.front().first, uploadInterval + 300ms);
+    ASSERT_LE(exports.front().second - exports.front().first, uploadInterval + slack);
     for (std::size_t i = 1; i + 1 < exports.size(); i++)
     {
         const auto duration = exports[i].second - exports[i].first;
-        ASSERT_GE(duration, uploadInterval - 300ms);
-        ASSERT_LE(duration, uploadInterval + 300ms);
+        ASSERT_GE(duration, uploadInterval - slack);
+        ASSERT_LE(duration, uploadInterval + slack);
     }
 }

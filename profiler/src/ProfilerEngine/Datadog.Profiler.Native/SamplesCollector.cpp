@@ -148,7 +148,8 @@ void SamplesCollector::ExportInterval(bool lastCall)
 
     const auto now = _time();
     auto startTime = _intervalStart;
-    // The wall clock may have been set back.
+    // If the wall clock was set back during the interval, its length is unknown.
+    // The next interval must follow the new time all the same.
     auto endTime = std::max(startTime, now);
     _intervalStart = now;
 

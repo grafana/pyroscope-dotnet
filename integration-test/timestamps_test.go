@@ -37,6 +37,7 @@ const (
 // interval. If the profiler aligns timestamps to the interval, their profiles
 // have equal timestamps, and compaction drops the profiles of one instance.
 func TestProfileTimestamps(t *testing.T) {
+	prepareTimestampsApp(t)
 	t.Run("default interval", func(t *testing.T) {
 		t.Parallel()
 		runProfileTimestampsTest(t, 15*time.Second, nil)
@@ -58,7 +59,6 @@ func runProfileTimestampsTest(t *testing.T, interval time.Duration, extraEnv map
 	endpoints := []string{"/instance/a", "/instance/b"}
 	markers := []string{"InstanceWorkload.WorkA", "InstanceWorkload.WorkB"}
 	apps := make([]*timestampsApp, len(receivers))
-	prepareTimestampsApp(t)
 	now := time.Now()
 	time.Sleep(now.Truncate(interval).Add(interval + time.Second).Sub(now))
 	for i, receiver := range receivers {
@@ -88,9 +88,6 @@ func runProfileTimestampsTest(t *testing.T, interval time.Duration, extraEnv map
 
 	// Forward the uploads only now, so that all profiles can be queried before
 	// any of them is compacted.
-	if n := len(receivers[0].requests) + len(receivers[1].requests) + 2; n > compactionBatch {
-		t.Fatalf("%d uploads with the control, want at most %d", n, compactionBatch)
-	}
 	for _, receiver := range receivers {
 		receiver.forward(t, server)
 	}
@@ -282,10 +279,13 @@ func (r *pushReceiver) stop(t *testing.T) []*cpuProfile {
 	return r.profiles
 }
 
-// forward sends the uploads to the server.
+// forward sends the last uploads to the server. If the app was slow to start,
+// there are too many for one compaction batch with those of the other instance
+// and the control.
 func (r *pushReceiver) forward(t *testing.T, server string) {
 	t.Helper()
-	for _, request := range r.requests {
+	const limit = (compactionBatch - 2) / 2
+	for _, request := range r.requests[max(0, len(r.requests)-limit):] {
 		req, err := http.NewRequest(http.MethodPost, server+request.uri, bytes.NewReader(request.body))
 		require.NoError(t, err)
 		req.Header = request.header
