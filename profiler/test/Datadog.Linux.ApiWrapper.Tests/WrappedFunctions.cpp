@@ -7,6 +7,7 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <link.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -101,7 +102,8 @@ INSTANTIATE_TEST_SUITE_P(
         dlsym(RTLD_DEFAULT, "__open_2"),
         dlsym(RTLD_DEFAULT, "__open64_2"),
         dlsym(RTLD_DEFAULT, "__openat_2"),
-        dlsym(RTLD_DEFAULT, "__openat64_2")));
+        dlsym(RTLD_DEFAULT, "__openat64_2"),
+        dlsym(RTLD_DEFAULT, "__poll_chk")));
 
 // glibc-built libraries call the *64 symbols, also on musl, where recent
 // versions do not export them: the wrapper must still reach the real function.
@@ -154,6 +156,42 @@ TEST(WrappedFunctionsTest, GetFolderReturnsCallerOwnedFolder)
     ASSERT_NE(nullptr, folder);
     ASSERT_STREQ("", folder);
     free(folder);
+}
+
+// glibc-built libraries compiled with _FORTIFY_SOURCE call __poll_chk, also on
+// musl, which does not have it: the wrapper must fall back to poll.
+using poll_chk_t = int (*)(struct pollfd*, nfds_t, int, size_t);
+
+TEST(WrappedFunctionsTest, CallFortifiedPoll)
+{
+    auto pollChkFn = (poll_chk_t)dlsym(RTLD_DEFAULT, "__poll_chk");
+    ASSERT_NE(nullptr, pollChkFn);
+
+    int pipeFds[2];
+    ASSERT_EQ(0, pipe(pipeFds));
+
+    struct pollfd pfd = {};
+    pfd.fd = pipeFds[0];
+    pfd.events = POLLIN;
+    EXPECT_EQ(0, pollChkFn(&pfd, 1, 0, sizeof(pfd)));
+
+    ASSERT_EQ(1, write(pipeFds[1], "x", 1));
+    EXPECT_EQ(1, pollChkFn(&pfd, 1, 0, sizeof(pfd)));
+    EXPECT_NE(0, pfd.revents & POLLIN);
+
+    close(pipeFds[0]);
+    close(pipeFds[1]);
+}
+
+// Like glibc, abort when nfds is larger than the buffer
+TEST(WrappedFunctionsTest, FortifiedPollAbortsOnOverflow)
+{
+    auto pollChkFn = (poll_chk_t)dlsym(RTLD_DEFAULT, "__poll_chk");
+    ASSERT_NE(nullptr, pollChkFn);
+
+    struct pollfd pfd = {};
+    pfd.fd = -1;
+    EXPECT_DEATH(pollChkFn(&pfd, 2, 0, sizeof(pfd)), "");
 }
 
 } // namespace WrappedFunctionsTest
