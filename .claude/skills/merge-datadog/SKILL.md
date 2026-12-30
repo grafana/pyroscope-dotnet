@@ -159,18 +159,22 @@ related to the tracer, Azure CI, upstream demos, or upstream .github workflows, 
       ```
 
       The `:(exclude)` keeps upstream's `tracer/build/_build/version.props`, the only file the
-      fork carries from `tracer/`. Check that it holds the version being merged:
+      fork carries from `tracer/`. Step f checks it.
+
+   f. Keep our deletions, where we deleted a file and upstream changed it. This never removes
+      `tracer/build/_build/version.props`, which is a `DU` conflict when `<base>` doesn't have it yet:
+      ```
+      git status --porcelain | grep '^DU ' | cut -c4- | grep -vx 'tracer/build/_build/version.props' | git rm -fq --pathspec-from-file=-
+      ```
+      Here and in the next step, `No pathspec was given` means there is nothing to remove.
+
+      Then make sure the version file exists and holds the version being merged:
       ```
       grep -o '<DD_VersionPrefix>[^<]*' tracer/build/_build/version.props
       ```
-      It must print `<DD_VersionPrefix><version>`. If it shows an older version, upstream's bump
-      didn't arrive: take upstream's file with `git checkout <ref> -- tracer/build/_build/version.props`.
-
-   f. Keep our deletions, where we deleted a file and upstream changed it:
-      ```
-      git status --porcelain | grep '^DU ' | cut -c4- | git rm -fq --pathspec-from-file=-
-      ```
-      Here and in the next step, `No pathspec was given` means there is nothing to remove.
+      It must print `<DD_VersionPrefix><version>`. If the file is missing or conflicted, or shows
+      an older version, take upstream's file:
+      `git checkout <ref> -- tracer/build/_build/version.props`, then run the check again.
 
    g. Remove files that upstream added under `.github` and `.claude`:
       ```
