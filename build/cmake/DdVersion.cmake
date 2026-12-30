@@ -1,4 +1,4 @@
-# Exposes the version from build/version.props as DD_VERSION, for project(... VERSION ...),
+# Exposes the version from tracer/build/_build/version.props as DD_VERSION, for project(... VERSION ...),
 # which accepts only a numeric major[.minor[.patch[.tweak]]]. Also adds the DD_VERSION_MAJOR,
 # DD_VERSION_MINOR and DD_VERSION_PATCH compile definitions that shared/src/native-src/dd_version.h
 # expects (build/DdVersion.props defines the same set for the MSBuild builds). dd_version.h derives
@@ -14,7 +14,7 @@
 
 get_filename_component(DD_REPO_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 
-set(DD_VERSION_PROPS "${DD_REPO_ROOT}/build/version.props")
+set(DD_VERSION_PROPS "${DD_REPO_ROOT}/tracer/build/_build/version.props")
 if(NOT EXISTS "${DD_VERSION_PROPS}")
     message(FATAL_ERROR "Could not find ${DD_VERSION_PROPS}. This file holds the SDK version number.")
 endif()

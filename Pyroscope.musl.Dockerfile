@@ -34,6 +34,7 @@ WORKDIR /profiler
 ENV IsAlpine=true
 
 ADD build build
+ADD tracer/build/_build/version.props tracer/build/_build/version.props
 ADD profiler profiler
 ADD shared shared
 ADD CMakeLists.txt CMakeLists.txt
