@@ -481,7 +481,7 @@ static std::vector<ConfigurationCase> DurationCases()
     // the upload interval depends on the development mode
     cases.push_back({"UploadInterval_UnsetInDevelopmentMode", {Unset(EV::UploadInterval), Set(EV::DevelopmentConfiguration, WStr("1"))}, Expect(&Configuration::GetUploadInterval, 15s)}); // pyroscope fork: 15s in all modes
     cases.push_back({"UploadInterval_UnsetInNonDevelopmentMode", {Unset(EV::UploadInterval), Set(EV::DevelopmentConfiguration, WStr("0"))}, Expect(&Configuration::GetUploadInterval, 15s)});
-    AddValueCases<Seconds>(cases, "UploadInterval", EV::UploadInterval, &Configuration::GetUploadInterval, {{"200", 200s}});
+    AddValueCases<Seconds>(cases, "UploadInterval", EV::UploadInterval, &Configuration::GetUploadInterval, {{"200", 200s}, {"0", 15s}, {"-1", 15s}}); // pyroscope fork: non-positive values use the default
 
     // the sampling rates (in milliseconds) have a minimum value
     AddValueCases<Nanoseconds>(cases, "CpuWallTimeSamplingRate", EV::CpuWallTimeSamplingRate, &Configuration::CpuWallTimeSamplingRate, {{nullptr, 9ms}, {"123", 123ms}, {"1", 5ms}});

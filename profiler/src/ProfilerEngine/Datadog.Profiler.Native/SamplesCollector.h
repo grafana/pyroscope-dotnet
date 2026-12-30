@@ -44,6 +44,7 @@ private:
 
     void SamplesWork();
     void ExportWork();
+    void ExportInterval(bool lastCall);
     void CollectSamples(std::forward_list<std::pair<ISamplesProvider*, uint64_t>>& samplesProviders);
 
     const char* _serviceName = "SamplesCollector";
@@ -51,6 +52,8 @@ private:
     const WCHAR* ExporterThreadName = WStr("DD_exporter");
 
     std::chrono::seconds _uploadInterval;
+    // When the collection of the samples of the next export started.
+    ProfileTime _intervalStart;
     IThreadsCpuManager* _pThreadsCpuManager;
     std::forward_list<std::pair<ISamplesProvider*, uint64_t>> _samplesProviders;
     std::forward_list<std::pair<ISamplesProvider*, uint64_t>> _batchedSamplesProviders;
