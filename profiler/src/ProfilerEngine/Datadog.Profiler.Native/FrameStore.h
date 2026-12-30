@@ -12,6 +12,7 @@
 #include <vector>
 #include "IFrameStore.h"
 #include "IDebugInfoStore.h"
+#include "NativeToILMap.h"
 
 #include "shared/src/native-src/com_ptr.h"
 
@@ -55,6 +56,8 @@ public:
 
 public:
     std::pair<bool, FrameInfoView> GetFrame(uintptr_t instructionPointer) override;
+    std::pair<bool, FrameInfoView> GetFrame(uintptr_t instructionPointer, bool isReturnAddress) override;
+    void RemoveModule(ModuleID moduleId) override;
     bool GetTypeName(ClassID classId, std::string& name) override;
     bool GetTypeName(ClassID classId, TypeNameView& name) override;
 
@@ -91,7 +94,13 @@ private:
         const char* arraySuffix);
     bool GetTypeDesc(ClassID classId, TypeDesc*& typeDesc);
     bool GetCachedTypeDesc(ClassID classId, TypeDesc*& typeDesc);
-    FrameInfoView GetManagedFrame(FunctionID functionId);
+    struct ManagedFrame
+    {
+        FrameInfoView View;
+        ModuleID Module = 0;
+        mdMethodDef Method = mdMethodDefNil;
+    };
+    ManagedFrame GetManagedFrame(FunctionID functionId);
     std::pair <std::string_view, std::string_view> GetNativeFrame(uintptr_t instructionPointer);
 
 public:   // global helpers
@@ -169,6 +178,8 @@ private:
         std::string Frame;
         std::string_view Filename;
         std::uint32_t StartLine;
+        ModuleID Module = 0;
+        mdMethodDef Method = mdMethodDefNil;
 
         operator FrameInfoView() const
         {
@@ -195,6 +206,7 @@ private:
 
     bool _resolveNativeFrames;
     ManagedCodeCache* _pManagedCodeCache;
+    NativeToILMap _nativeToILMap;
     // TODO: dump stats about caches size at the end of the application
 
     // TODO: would it be needed to have a cache (moduleId + mdTypeDef) -> TypeDesc?

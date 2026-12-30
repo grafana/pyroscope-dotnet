@@ -3,7 +3,16 @@
 
 #include "gtest/gtest.h"
 
+#include <span>
+#include <vector>
+
 #include "DebugInfoStore.h"
+
+#define GUID_DEFINED
+#define MDTOKEN_DEFINED
+#include "shared/src/native-lib/PPDB/inc/PPDBReader.hpp"
+#undef MDTOKEN_DEFINED
+#undef GUID_DEFINED
 #include "ProfilerMockedInterface.h"
 
 #include "shared/src/native-src/dd_filesystem.hpp"
@@ -281,4 +290,75 @@ TEST(DebugInfoStoreTest, ParseModuleDebugInfo_NetCorePortable)
     // Portable PDBs use RID-based lookup
     ASSERT_FALSE(moduleInfo.RidToDebugInfo.empty()) << "Expected RID to debug info mapping for Portable PDB";
     ASSERT_FALSE(moduleInfo.Files.empty()) << "Expected source files in debug info";
+
+    // Every RID owns a slice of the sequence points, and the first visible point of a
+    // method gives the same line as its start line.
+    ASSERT_EQ(moduleInfo.RidToFirstPoint.size(), moduleInfo.RidToDebugInfo.size() + 1);
+    ASSERT_FALSE(moduleInfo.LinePoints.empty());
+    for (size_t rid = 0; rid + 1 < moduleInfo.RidToFirstPoint.size(); ++rid)
+    {
+        auto first = moduleInfo.RidToFirstPoint[rid];
+        auto last = moduleInfo.RidToFirstPoint[rid + 1];
+        ASSERT_LE(first, last);
+        if (first < last)
+        {
+            std::span<const SequencePointLine> points(moduleInfo.LinePoints.data() + first, last - first);
+            EXPECT_EQ(DebugInfoStore::FindLine(points, points.front().ILOffset), moduleInfo.RidToDebugInfo[rid].StartLine);
+        }
+    }
+}
+
+namespace {
+PPDB::SeqPoint Point(uint32_t ilOffset, uint32_t line, size_t document = 1)
+{
+    return {ilOffset, line, 1, line, 10, document};
+}
+} // namespace
+
+TEST(DebugInfoStoreTest, AppendLinePoints_SkipsHiddenPointsAndOtherDocuments)
+{
+    std::vector<PPDB::SeqPoint> points{
+        Point(0x00, 10),
+        Point(0x04, 0xfeefee),     // hidden
+        Point(0x08, 12),
+        Point(0x0c, 40, 2),        // #line or partial method in another file
+        Point(0x10, 13),
+    };
+
+    std::vector<SequencePointLine> lines;
+    DebugInfoStore::AppendLinePoints(points, 1, lines);
+
+    ASSERT_EQ(lines.size(), 3);
+    EXPECT_EQ(lines[0].ILOffset, 0x00u);
+    EXPECT_EQ(lines[0].Line, 10u);
+    EXPECT_EQ(lines[1].ILOffset, 0x08u);
+    EXPECT_EQ(lines[1].Line, 12u);
+    EXPECT_EQ(lines[2].ILOffset, 0x10u);
+    EXPECT_EQ(lines[2].Line, 13u);
+}
+
+TEST(DebugInfoStoreTest, FindLine_UsesTheLastPointAtOrBeforeTheOffset)
+{
+    std::vector<SequencePointLine> lines{{0x02, 10}, {0x08, 12}, {0x10, 13}};
+
+    EXPECT_EQ(DebugInfoStore::FindLine(lines, 0x02), 10u);
+    EXPECT_EQ(DebugInfoStore::FindLine(lines, 0x07), 10u);
+    EXPECT_EQ(DebugInfoStore::FindLine(lines, 0x08), 12u);
+    EXPECT_EQ(DebugInfoStore::FindLine(lines, 0x0f), 12u);
+    EXPECT_EQ(DebugInfoStore::FindLine(lines, 0x10), 13u);
+    EXPECT_EQ(DebugInfoStore::FindLine(lines, 0x400), 13u);
+}
+
+TEST(DebugInfoStoreTest, FindLine_OffsetBeforeFirstPointGivesFirstLine)
+{
+    std::vector<SequencePointLine> lines{{0x02, 10}, {0x08, 12}};
+
+    EXPECT_EQ(DebugInfoStore::FindLine(lines, 0x00), 10u);
+}
+
+TEST(DebugInfoStoreTest, FindLine_NoPointsGivesZero)
+{
+    std::vector<SequencePointLine> lines;
+
+    EXPECT_EQ(DebugInfoStore::FindLine(lines, 0x00), 0u);
 }

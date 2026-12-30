@@ -9,9 +9,15 @@
 #include "shared/src/native-src/dd_filesystem.hpp"
 
 #include <mutex>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
+
+namespace PPDB {
+struct SeqPoint;
+}
 
 class IConfiguration;
 
@@ -21,6 +27,12 @@ enum class SymbolLoadingState
     Failed,
     Portable,
     Windows
+};
+
+struct SequencePointLine
+{
+    std::uint32_t ILOffset;
+    std::uint32_t Line;
 };
 
 struct ModuleDebugInfo
@@ -33,6 +45,11 @@ public:
 
     // for Portable PDBs, we can use directly the RID from the methodDef token to lookup the debug info
     std::vector<SymbolDebugInfo> RidToDebugInfo;
+
+    // Portable PDBs only: sequence points of method RID r are
+    // LinePoints[RidToFirstPoint[r], RidToFirstPoint[r + 1]), sorted by IL offset.
+    std::vector<SequencePointLine> LinePoints;
+    std::vector<std::uint32_t> RidToFirstPoint;
 
     SymbolLoadingState LoadingState;
     bool ErrorLogged = false;
@@ -56,6 +73,8 @@ public:
         // Size of RidToDebugInfo vector
         // Each entry contains a string_view (2 pointers typically) and a uint32_t
         totalSize += RidToDebugInfo.capacity() * sizeof(SymbolDebugInfo);
+        totalSize += LinePoints.capacity() * sizeof(SequencePointLine);
+        totalSize += RidToFirstPoint.capacity() * sizeof(std::uint32_t);
 
         return totalSize;
     }
@@ -72,6 +91,14 @@ public:
     DebugInfoStore(ICorProfilerInfo4* profilerInfo, IConfiguration* configuration) noexcept;
 
     SymbolDebugInfo Get(ModuleID moduleId, mdMethodDef methodDef) override;
+    std::uint32_t GetLine(ModuleID moduleId, mdMethodDef methodDef, std::uint32_t ilOffset) override;
+
+    // Appends the visible sequence points of one method: hidden points and points
+    // from another document than the method's initial one are skipped.
+    static void AppendLinePoints(const std::vector<PPDB::SeqPoint>& points, std::size_t initialDocument, std::vector<SequencePointLine>& out);
+
+    // Line of the last point at or before ilOffset; the first point's line for offsets before it.
+    static std::uint32_t FindLine(std::span<const SequencePointLine> points, std::uint32_t ilOffset);
 
     // Memory measurement (IMemoryFootprintProvider)
     size_t GetMemorySize() const override;

@@ -25,4 +25,10 @@ class IDebugInfoStore : public IMemoryFootprintProvider
 public:
     virtual ~IDebugInfoStore() = default;
     virtual SymbolDebugInfo Get(ModuleID moduleId, mdMethodDef methodDef) = 0;
+
+    // Source line of the sequence point covering ilOffset, or 0 when unknown.
+    virtual std::uint32_t GetLine(ModuleID moduleId, mdMethodDef methodDef, std::uint32_t ilOffset)
+    {
+        return 0;
+    }
 };

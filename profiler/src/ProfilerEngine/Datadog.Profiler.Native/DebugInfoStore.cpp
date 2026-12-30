@@ -3,6 +3,8 @@
 
 #include "DebugInfoStore.h"
 
+#include <algorithm>
+
 #include "COMHelpers.h"
 #include "IConfiguration.h"
 #include "Log.h"
@@ -136,6 +138,62 @@ void DebugInfoStore::ParseModuleDebugInfo(ModuleID moduleId, const std::string& 
 #endif
 }
 
+std::uint32_t DebugInfoStore::GetLine(ModuleID moduleId, mdMethodDef methodDef, std::uint32_t ilOffset)
+{
+    if (!_isEnabled)
+    {
+        return 0;
+    }
+
+    std::unique_lock _l(_modulesMutex);
+
+    // Get() parses the module first, so a module not seen yet has no lines to give.
+    auto it = _modulesInfo.find(moduleId);
+    if (it == _modulesInfo.cend() || it->second.LoadingState != SymbolLoadingState::Portable)
+    {
+        return 0;
+    }
+
+    const auto& info = it->second;
+    auto rid = RidFromToken(methodDef);
+    if (rid + 1 >= info.RidToFirstPoint.size())
+    {
+        return 0;
+    }
+
+    auto first = info.RidToFirstPoint[rid];
+    auto last = info.RidToFirstPoint[rid + 1];
+    return FindLine(std::span<const SequencePointLine>(info.LinePoints.data() + first, last - first), ilOffset);
+}
+
+void DebugInfoStore::AppendLinePoints(const std::vector<PPDB::SeqPoint>& points, std::size_t initialDocument, std::vector<SequencePointLine>& out)
+{
+    for (const auto& point : points)
+    {
+        if (point.StartLine == 0xfeefee || point.EndLine == 0xfeefee || point.DocumentIndex != initialDocument)
+        {
+            continue;
+        }
+        out.push_back({point.ILOffset, point.StartLine});
+    }
+}
+
+std::uint32_t DebugInfoStore::FindLine(std::span<const SequencePointLine> points, std::uint32_t ilOffset)
+{
+    if (points.empty())
+    {
+        return 0;
+    }
+
+    auto it = std::upper_bound(points.begin(), points.end(), ilOffset,
+        [](std::uint32_t offset, const SequencePointLine& point) { return offset < point.ILOffset; });
+    if (it == points.begin())
+    {
+        return points.front().Line;
+    }
+    return std::prev(it)->Line;
+}
+
 bool DebugInfoStore::TryLoadSymbolsWithPortable(const std::string& pdbFilename, const std::string& moduleFilename, ModuleDebugInfo& moduleInfo)
 {
     try
@@ -167,14 +225,18 @@ bool DebugInfoStore::TryLoadSymbolsWithPortable(const std::string& pdbFilename, 
         Log::Debug("Reading MethodDebugInformationTable: ", mdiTable->RowCount(), " row(s)");
 
         moduleInfo.RidToDebugInfo.reserve(mdiTable->RowCount() + 1);
+        moduleInfo.RidToFirstPoint.reserve(mdiTable->RowCount() + 2);
 
         // Just in case a RID ended up to 0 due to a bug
         moduleInfo.RidToDebugInfo.push_back({NoFileFound, NoStartLine});
+        moduleInfo.RidToFirstPoint.push_back(0);
         for (size_t i = 1; i <= mdiTable->RowCount(); ++i)
         {
             PPDB::MethodDebugInformationTableReader::Row row;
             mdiTable->SetRow(i);
             mdiTable->NextRow(row);
+            moduleInfo.RidToFirstPoint.push_back(static_cast<std::uint32_t>(moduleInfo.LinePoints.size()));
+            AppendLinePoints(row.Points, row.InitialDocument, moduleInfo.LinePoints);
             std::uint32_t startLine = 0;
             for (const auto& s : row.Points)
             {
@@ -187,6 +249,8 @@ bool DebugInfoStore::TryLoadSymbolsWithPortable(const std::string& pdbFilename, 
             }
             moduleInfo.RidToDebugInfo.emplace_back() = {moduleInfo.Files[row.InitialDocument], startLine};
         }
+        moduleInfo.RidToFirstPoint.push_back(static_cast<std::uint32_t>(moduleInfo.LinePoints.size()));
+        moduleInfo.LinePoints.shrink_to_fit();
         moduleInfo.LoadingState = SymbolLoadingState::Portable;
 
         // Log memory size of loaded symbols
@@ -307,6 +371,8 @@ DebugInfoStore::MemoryStats DebugInfoStore::ComputeMemoryStats() const
 
         // SymbolsDebugInfo vector
         stats.moduleInfosSize += moduleInfo.RidToDebugInfo.capacity() * sizeof(SymbolDebugInfo);
+        stats.moduleInfosSize += moduleInfo.LinePoints.capacity() * sizeof(SequencePointLine);
+        stats.moduleInfosSize += moduleInfo.RidToFirstPoint.capacity() * sizeof(std::uint32_t);
         // SymbolDebugInfo contains string_view, which doesn't own the data, so no additional memory
     }
 

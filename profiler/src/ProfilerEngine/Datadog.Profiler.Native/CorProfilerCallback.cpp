@@ -2173,6 +2173,10 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::ModuleUnloadFinished(ModuleID mod
     {
         _managedCodeCache->RemoveModule(moduleId);
     }
+    if (_pFrameStore != nullptr)
+    {
+        _pFrameStore->RemoveModule(moduleId);
+    }
     return S_OK;
 }
 

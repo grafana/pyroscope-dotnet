@@ -85,9 +85,11 @@ void RawSampleTransformer::SetThreadDetails(const RawSample& rawSample, std::sha
 void RawSampleTransformer::SetStack(const RawSample& rawSample, std::shared_ptr<Sample>& sample)
 {
     // Deal with fake stack frames like for garbage collections since the Stack will be empty
+    bool isReturnAddress = false;
     for (auto const& instructionPointer : rawSample.Stack)
     {
-        auto [isResolved, frame] = _pFrameStore->GetFrame(instructionPointer);
+        auto [isResolved, frame] = _pFrameStore->GetFrame(instructionPointer, isReturnAddress);
+        isReturnAddress = true;
 
         if (isResolved)
         {
