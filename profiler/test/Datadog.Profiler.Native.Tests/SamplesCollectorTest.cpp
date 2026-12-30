@@ -433,11 +433,11 @@ TEST(SamplesCollectorTest, MustExportActualCollectionTime)
     const auto uploadInterval = 1s;
     // the threads may be scheduled late on a busy machine
     const auto slack = 800ms;
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, GetUploadInterval()).Times(1).WillOnce(Return(uploadInterval));
 
     std::vector<std::pair<ProfileTime, ProfileTime>> exports;
-    auto [exporter, mockExporter] = CreateExporter();
+    testing::NiceMock<MockExporter> mockExporter;
     EXPECT_CALL(mockExporter, Add(_)).Times(AnyNumber());
     EXPECT_CALL(mockExporter, Export(_, _, _))
         .WillRepeatedly(Invoke([&exports](ProfileTime& start, ProfileTime& end, bool) {
