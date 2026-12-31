@@ -375,3 +375,37 @@ TEST(CpuTimeProviderTest, CheckValuesAndTimestamp)
         currentSample++;
     }
 }
+
+TEST(RawSampleTransformerTest, OnlyTheFirstIpIsALeafEvenWhenItsFrameIsDropped)
+{
+    // Native frames are on top of the stack when a thread samples itself: the first
+    // managed frame is then a return address.
+    class NativeTopFrameStore : public FrameStoreHelper
+    {
+    public:
+        NativeTopFrameStore() : FrameStoreHelper(true, "Frame", 3) {}
+
+        std::pair<bool, FrameInfoView> GetFrame(uintptr_t instructionPointer, bool isReturnAddress) override
+        {
+            Lookups.emplace_back(instructionPointer, isReturnAddress);
+            auto frame = FrameStoreHelper::GetFrame(instructionPointer);
+            frame.first = instructionPointer != 1;
+            return frame;
+        }
+
+        std::vector<std::pair<uintptr_t, bool>> Lookups;
+    };
+
+    NativeTopFrameStore frameStore;
+    auto appDomainStore = AppDomainStoreHelper(1);
+    MockRuntimeIdStore runtimeIdStore;
+    EXPECT_CALL(runtimeIdStore, GetId(::testing::_)).WillRepeatedly(::testing::Return("MyRid"));
+    RawSampleTransformer transformer(&frameStore, &appDomainStore, &runtimeIdStore);
+    Sample::ValuesCount = 1;
+
+    auto sample = transformer.Transform(GetWallTimeRawSample(0, 0, static_cast<AppDomainID>(1), 0, 0, 3), {{0}});
+
+    std::vector<std::pair<uintptr_t, bool>> expected{{1, false}, {2, true}, {3, true}};
+    EXPECT_EQ(frameStore.Lookups, expected);
+    EXPECT_EQ(sample->GetCallstack().size(), 2);
+}

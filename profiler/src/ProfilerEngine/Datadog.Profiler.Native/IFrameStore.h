@@ -18,6 +18,7 @@ public:
     std::string_view Frame;
     std::string_view Filename;
     std::uint32_t StartLine;
+    std::uint32_t Line = 0;
 };
 
 // Non-owning view over a type name whose storage is owned by a frame store and
@@ -62,6 +63,14 @@ public:
     // return
     //  - true if managed frame
     virtual std::pair<bool, FrameInfoView> GetFrame(uintptr_t instructionPointer) = 0;
+    // isReturnAddress is true for every frame but the leaf: those IPs point after the call.
+    virtual std::pair<bool, FrameInfoView> GetFrame(uintptr_t instructionPointer, bool isReturnAddress)
+    {
+        return GetFrame(instructionPointer);
+    }
+    virtual void RemoveModule(ModuleID moduleId)
+    {
+    }
     // On failure (returns false), name is set to empty
     virtual bool GetTypeName(ClassID classId, std::string& name) = 0;
     virtual bool GetTypeName(ClassID classId, TypeNameView& name) = 0;

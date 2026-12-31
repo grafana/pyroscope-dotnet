@@ -134,10 +134,10 @@ public:
     STDMETHOD(InitializeCurrentThread)() override { return E_NOTIMPL; }
     STDMETHOD(RequestReJIT)(ULONG cFunctions, ModuleID moduleIds[], mdMethodDef methodIds[]) override { return E_NOTIMPL; }
     STDMETHOD(RequestRevert)(ULONG cFunctions, ModuleID moduleIds[], mdMethodDef methodIds[], HRESULT status[]) override { return E_NOTIMPL; }
-    STDMETHOD(GetCodeInfo3)(FunctionID functionId, ReJITID reJitId, ULONG32 cCodeInfos, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) override { return E_NOTIMPL; }
-    STDMETHOD(GetFunctionFromIP2)(LPCBYTE ip, FunctionID* pFunctionId, ReJITID* pReJitId) override { return E_NOTIMPL; }
+    MOCK_METHOD(HRESULT, GetCodeInfo3, (FunctionID, ReJITID, ULONG32, ULONG32*, COR_PRF_CODE_INFO*), (override, Calltype(STDMETHODCALLTYPE)));
+    MOCK_METHOD(HRESULT, GetFunctionFromIP2, (LPCBYTE, FunctionID*, ReJITID*), (override, Calltype(STDMETHODCALLTYPE)));
     STDMETHOD(GetReJITIDs)(FunctionID functionId, ULONG cReJitIds, ULONG* pcReJitIds, ReJITID reJitIds[]) override { return E_NOTIMPL; }
-    STDMETHOD(GetILToNativeMapping2)(FunctionID functionId, ReJITID reJitId, ULONG32 cMap, ULONG32* pcMap, COR_DEBUG_IL_TO_NATIVE_MAP map[]) override { return E_NOTIMPL; }
+    MOCK_METHOD(HRESULT, GetILToNativeMapping2, (FunctionID, ReJITID, ULONG32, ULONG32*, COR_DEBUG_IL_TO_NATIVE_MAP*), (override, Calltype(STDMETHODCALLTYPE)));
     STDMETHOD(EnumJITedFunctions2)(ICorProfilerFunctionEnum** ppEnum) override { return E_NOTIMPL; }
     STDMETHOD(GetObjectSize2)(ObjectID objectId, SIZE_T* pcSize) override { return E_NOTIMPL; }
 
@@ -152,7 +152,7 @@ public:
     STDMETHOD(GetFunctionFromIP3)(LPCBYTE ip, FunctionID *functionId, ReJITID *pReJitId) override { return E_NOTIMPL; }
     STDMETHOD(GetDynamicFunctionInfo)(FunctionID functionId, ModuleID *moduleId, PCCOR_SIGNATURE *ppvSig, ULONG *pbSig, ULONG cchName, ULONG *pcchName, WCHAR wszName[ ]) override { return E_NOTIMPL; }
     MOCK_METHOD(HRESULT, GetNativeCodeStartAddresses, (FunctionID, ReJITID, ULONG32, ULONG32*, UINT_PTR*), (override, Calltype(STDMETHODCALLTYPE)));
-    STDMETHOD(GetILToNativeMapping3)(UINT_PTR pNativeCodeStartAddress, ULONG32 cMap, ULONG32 *pcMap, COR_DEBUG_IL_TO_NATIVE_MAP map[ ]) override { return E_NOTIMPL; }
+    MOCK_METHOD(HRESULT, GetILToNativeMapping3, (UINT_PTR, ULONG32, ULONG32*, COR_DEBUG_IL_TO_NATIVE_MAP*), (override, Calltype(STDMETHODCALLTYPE)));
     MOCK_METHOD(HRESULT, GetCodeInfo4, (UINT_PTR, ULONG32, ULONG32*, COR_PRF_CODE_INFO*), (override, Calltype(STDMETHODCALLTYPE)));
 
 private:

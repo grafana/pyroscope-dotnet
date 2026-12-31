@@ -24,14 +24,16 @@ void PprofBuilder::AddSample(const Sample& sample, std::span<const int64_t> valu
     assert(values.size() == _sampleTypeDefinitions.size());
     std::lock_guard lock(this->_lock);
     auto* pSample = _profile.add_sample();
-    auto addLocation = [&](std::string_view frame, std::string_view module) {
+    auto addLocation = [&](std::string_view frame, std::string_view module, std::string_view filename, uint32_t startLine, uint32_t line) {
+        // Filename is only set when debug info is enabled and the pdb has the method.
         const auto moduleNameStringId = AddString(module);
+        const auto filenameStringId = filename.empty() ? moduleNameStringId : AddString(filename);
         const auto functionNameStringId = AddString(frame);
-        const auto locId = AddLocation(functionNameStringId, moduleNameStringId);
+        const auto locId = AddLocation(functionNameStringId, moduleNameStringId, filenameStringId, startLine, line);
         pSample->add_location_id(locId);
     };
     auto addFrame = [&](const FrameInfoView& frame) {
-        addLocation(frame.Frame, frame.ModuleName);
+        addLocation(frame.Frame, frame.ModuleName, frame.Filename, frame.StartLine, frame.Line);
     };
     AddTraceContext(sample, pSample);
     if (auto frame = sample.GetLeafFrame().AsStringView(); !frame.empty())
@@ -40,7 +42,7 @@ void PprofBuilder::AddSample(const Sample& sample, std::span<const int64_t> valu
         _scratchBuffer.reserve(ClassLeafPrefix.size() + frame.size());
         _scratchBuffer.append(ClassLeafPrefix);
         _scratchBuffer.append(frame);
-        addLocation(_scratchBuffer, {});
+        addLocation(_scratchBuffer, {}, {}, 0, 0);
     }
     for (auto const& frame : sample.GetCallstack())
     {
@@ -112,32 +114,60 @@ int64_t PprofBuilder::AddString(const std::string_view& keyNotOwned)
     return id;
 }
 
-int64_t PprofBuilder::AddLocation(int64_t functionName, int64_t moduleName)
+PprofBuilder::FunctionIds& PprofBuilder::AddFunction(int64_t functionName, int64_t moduleName, int64_t filename, uint32_t startLine)
 {
-    std::pair<int64_t, int64_t> loc(moduleName, functionName);
-    auto it = _locations.find(loc);
-    if (it != _locations.end())
+    std::tuple<int64_t, int64_t, int64_t, uint32_t> key(functionName, moduleName, filename, startLine);
+    auto it = _functions.find(key);
+    if (it != _functions.end())
     {
         return it->second;
     }
-    int64_t id = (int64_t)_profile.location_size() + 1;
-    assert(_profile.location_size() == _locations.size());
-    assert(_profile.function_size() == _locations.size());
+    int64_t id = (int64_t)_profile.function_size() + 1;
     auto* pFunction = _profile.add_function();
     pFunction->set_id(id);
     pFunction->set_name(functionName);
-    pFunction->set_filename(moduleName);
+    pFunction->set_filename(filename);
+    pFunction->set_start_line(startLine);
+    return _functions.insert(std::make_pair(key, FunctionIds{id, 0})).first->second;
+}
+
+int64_t PprofBuilder::AddLocation(int64_t functionName, int64_t moduleName, int64_t filename, uint32_t startLine, uint32_t line)
+{
+    // One function per method, one location per line inside it.
+    auto& ids = AddFunction(functionName, moduleName, filename, startLine);
+    if (line == 0)
+    {
+        // Without debug info every frame ends here, after a single lookup.
+        if (ids.LocationWithoutLine == 0)
+        {
+            ids.LocationWithoutLine = NewLocation(ids.Function, 0);
+        }
+        return ids.LocationWithoutLine;
+    }
+
+    auto [it, inserted] = _locations.try_emplace({ids.Function, line}, 0);
+    if (inserted)
+    {
+        it->second = NewLocation(ids.Function, line);
+    }
+    return it->second;
+}
+
+int64_t PprofBuilder::NewLocation(int64_t functionId, uint32_t line)
+{
+    int64_t id = (int64_t)_profile.location_size() + 1;
     auto* pLocation = _profile.add_location();
     pLocation->set_id(id);
     auto* pLine = pLocation->add_line();
-    pLine->set_function_id(id);
-    _locations.insert(std::make_pair(loc, id));
+    pLine->set_function_id(functionId);
+    pLine->set_line(line);
     return id;
 }
 
 void PprofBuilder::Reset()
 {
     _samplesCount = 0;
+    _functions.clear();
     _locations.clear();
     _strings.clear();
     _profile = google::v1::Profile();

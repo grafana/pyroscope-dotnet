@@ -88,6 +88,8 @@ public:
     CorProfilerCallback(std::shared_ptr<IConfiguration> pConfiguration);
     virtual ~CorProfilerCallback();
 
+    static DWORD GetEventMask(const IConfiguration& configuration);
+
     // use STDMETHODCALLTYPE macro to match the CLR declaration.
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override;
     ULONG STDMETHODCALLTYPE AddRef() override;

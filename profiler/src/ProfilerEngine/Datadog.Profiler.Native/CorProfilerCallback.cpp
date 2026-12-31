@@ -1462,6 +1462,50 @@ void CorProfilerCallback::PrintEnvironmentVariables()
 const uint32_t InformationalVerbosity = 4;
 const uint32_t VerboseVerbosity = 5;
 
+DWORD CorProfilerCallback::GetEventMask(const IConfiguration& configuration)
+{
+    DWORD eventMask = COR_PRF_MONITOR_THREADS | COR_PRF_ENABLE_STACK_SNAPSHOT | COR_PRF_MONITOR_APPDOMAIN_LOADS;
+
+    if (configuration.UseManagedCodeCache())
+    {
+        // The cache uses the main profiler slot so it can receive ReJIT callbacks.
+        eventMask |= COR_PRF_MONITOR_JIT_COMPILATION | COR_PRF_MONITOR_MODULE_LOADS | COR_PRF_ENABLE_REJIT;
+    }
+
+    if (configuration.IsExceptionProfilingEnabled())
+    {
+        eventMask |= COR_PRF_MONITOR_EXCEPTIONS | COR_PRF_MONITOR_MODULE_LOADS;
+    }
+
+    if (configuration.IsWaitHandleProfilingEnabled())
+    {
+        eventMask |= COR_PRF_MONITOR_MODULE_LOADS | COR_PRF_MONITOR_CLASS_LOADS;
+    }
+
+    if (configuration.IsHeapSnapshotEnabled())
+    {
+        // CoreLibModuleProvider is fed from ModuleLoadFinished and InlineVTCache needs it
+        // to resolve the primitive types of inline value type fields. Exception profiling
+        // asks for the same flag and is enabled by default, so this only matters when it
+        // has been turned off.
+        eventMask |= COR_PRF_MONITOR_MODULE_LOADS;
+    }
+
+    if (configuration.IsDebugInfoEnabled())
+    {
+        // The source info of a module is dropped when it is unloaded.
+        eventMask |= COR_PRF_MONITOR_MODULE_LOADS;
+    }
+
+    if (configuration.IsAllocationRecorderEnabled() && !configuration.GetProfilesOutputDirectory().empty())
+    {
+        //              for GC                              for JIT
+        eventMask |= COR_PRF_MONITOR_OBJECT_ALLOCATED | COR_PRF_ENABLE_OBJECT_ALLOCATED;
+    }
+
+    return eventMask;
+}
+
 HRESULT STDMETHODCALLTYPE CorProfilerCallback::Initialize(IUnknown* corProfilerInfoUnk)
 {
     Log::Info("CorProfilerCallback is initializing.");
@@ -1636,38 +1680,7 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::Initialize(IUnknown* corProfilerI
     InitializeServices();
 
     // Configure which profiler callbacks we want to receive by setting the event mask:
-    DWORD eventMask = COR_PRF_MONITOR_THREADS | COR_PRF_ENABLE_STACK_SNAPSHOT | COR_PRF_MONITOR_APPDOMAIN_LOADS;
-
-    if (_pConfiguration->UseManagedCodeCache())
-    {
-        // The cache uses the main profiler slot so it can receive ReJIT callbacks.
-        eventMask |= COR_PRF_MONITOR_JIT_COMPILATION | COR_PRF_MONITOR_MODULE_LOADS | COR_PRF_ENABLE_REJIT;
-    }
-
-    if (_pConfiguration->IsExceptionProfilingEnabled())
-    {
-        eventMask |= COR_PRF_MONITOR_EXCEPTIONS | COR_PRF_MONITOR_MODULE_LOADS;
-    }
-
-    if (_pConfiguration->IsWaitHandleProfilingEnabled())
-    {
-        eventMask |= COR_PRF_MONITOR_MODULE_LOADS | COR_PRF_MONITOR_CLASS_LOADS;
-    }
-
-    if (_pConfiguration->IsHeapSnapshotEnabled())
-    {
-        // CoreLibModuleProvider is fed from ModuleLoadFinished and InlineVTCache needs it
-        // to resolve the primitive types of inline value type fields. Exception profiling
-        // asks for the same flag and is enabled by default, so this only matters when it
-        // has been turned off.
-        eventMask |= COR_PRF_MONITOR_MODULE_LOADS;
-    }
-
-    if (_pConfiguration->IsAllocationRecorderEnabled() && !_pConfiguration->GetProfilesOutputDirectory().empty())
-    {
-        //              for GC                              for JIT
-        eventMask |= COR_PRF_MONITOR_OBJECT_ALLOCATED | COR_PRF_ENABLE_OBJECT_ALLOCATED;
-    }
+    DWORD eventMask = GetEventMask(*_pConfiguration);
 
     if (_pCorProfilerInfoEvents != nullptr)
     {
@@ -2172,6 +2185,10 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::ModuleUnloadFinished(ModuleID mod
     if (_managedCodeCache != nullptr)
     {
         _managedCodeCache->RemoveModule(moduleId);
+    }
+    if (_pFrameStore != nullptr && _pConfiguration->IsDebugInfoEnabled())
+    {
+        _pFrameStore->RemoveModule(moduleId);
     }
     return S_OK;
 }

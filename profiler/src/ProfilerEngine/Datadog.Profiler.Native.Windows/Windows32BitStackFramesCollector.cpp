@@ -4,8 +4,10 @@
 #include "Windows32BitStackFramesCollector.h"
 
 #include <cinttypes>
+#include <utility>
 #include <winnt.h>
 
+#include "IConfiguration.h"
 #include "Log.h"
 #include "ManagedThreadInfo.h"
 #include "StackSnapshotResultBuffer.h"
@@ -15,7 +17,8 @@ HRESULT STDMETHODCALLTYPE StackSnapshotCallbackHandlerImpl(FunctionID funcId, UI
 
 Windows32BitStackFramesCollector::Windows32BitStackFramesCollector(ICorProfilerInfo4* const _pCorProfilerInfo, IConfiguration const* configuration, CallstackProvider* callstackProvider) :
     StackFramesCollectorBase(configuration, callstackProvider),
-    _pCorProfilerInfo(_pCorProfilerInfo)
+    _pCorProfilerInfo(_pCorProfilerInfo),
+    _isDebugInfoEnabled(configuration->IsDebugInfoEnabled())
 {
     _pCorProfilerInfo->AddRef();
 }
@@ -31,6 +34,9 @@ StackSnapshotResultBuffer* Windows32BitStackFramesCollector::CollectStackSampleI
 {
     // Collect data for TraceContext Tracking:
     bool traceContextDataCollected = this->TryApplyTraceContextDataFromCurrentCollectionThreadToSnapshot();
+
+    // The first frame reported for the current thread is a return address, not a leaf.
+    _addNativeFrameOnTop = selfCollect && _isDebugInfoEnabled;
 
     // Now walk the stack:
     __try
@@ -97,6 +103,13 @@ HRESULT STDMETHODCALLTYPE StackSnapshotCallbackHandlerImpl(
     {
         pStackFramesCollector->AddFakeFrame();
         return S_FALSE; //  @ToDo: Should we be returning E_ABORT ?
+    }
+
+    // Like the 64-bit walk, start with a native frame: it is dropped when frames are resolved
+    // and only the first IP of a stack is handled as a leaf.
+    if (std::exchange(pStackFramesCollector->_addNativeFrameOnTop, false))
+    {
+        pStackFramesCollector->AddFrame(reinterpret_cast<std::uintptr_t>(&StackSnapshotCallbackHandlerImpl));
     }
 
     if (pStackFramesCollector->AddFrame(ip))
