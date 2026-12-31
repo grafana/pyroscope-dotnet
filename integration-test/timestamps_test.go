@@ -49,7 +49,9 @@ func TestProfileTimestamps(t *testing.T) {
 }
 
 func runProfileTimestampsTest(t *testing.T, interval time.Duration, extraEnv map[string]string) {
-	server := startPyroscopeImage(t, dockertest.CreateNetwork(t), deduplicatingPyroscopeImage)
+	// Blocks with the server's own profiles can share the shard of this test, and
+	// their age can then cut a compaction batch short, even between the control profiles.
+	server := startPyroscopeImage(t, dockertest.CreateNetwork(t), deduplicatingPyroscopeImage, "-self-profiling.disable-push=true")
 	service := fmt.Sprintf("timestamps-%s", interval)
 
 	// Start both instances in the same wall-clock interval, but at different times.
@@ -111,6 +113,9 @@ func runProfileTimestampsTest(t *testing.T, interval time.Duration, extraEnv map
 func checkProfileTimes(t *testing.T, instance int, profiles []*cpuProfile, app *timestampsApp, interval time.Duration) {
 	t.Helper()
 	const slack = 2 * time.Second
+	// On Windows, time.Now lags behind the clock of the profiler by up to one
+	// timer tick (about 16ms).
+	const clockLag = 50 * time.Millisecond
 	if len(profiles) < 3 {
 		t.Fatalf("instance %d uploaded %d CPU profiles, want at least 3", instance, len(profiles))
 	}
@@ -124,7 +129,7 @@ func checkProfileTimes(t *testing.T, instance int, profiles []*cpuProfile, app *
 		if p.duration > interval+slack || i > 0 && p.duration < interval-slack {
 			t.Errorf("instance %d: profile %d covers %s, interval is %s", instance, i, p.duration, interval)
 		}
-		if end := p.start.Add(p.duration); end.After(p.received) || p.received.Sub(end) > slack {
+		if end := p.start.Add(p.duration); end.After(p.received.Add(clockLag)) || p.received.Sub(end) > slack {
 			t.Errorf("instance %d: profile %d ends at %s, but was received at %s", instance, i, end, p.received.UTC())
 		}
 		if i > 0 && !p.start.Equal(profiles[i-1].start.Add(profiles[i-1].duration)) {

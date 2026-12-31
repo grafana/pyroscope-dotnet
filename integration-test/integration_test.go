@@ -37,18 +37,18 @@ func startPyroscope(t *testing.T, net *dockertest.Network) string {
 	return startPyroscopeImage(t, net, "grafana/pyroscope:2.4.1@sha256:8ade8d37ac58c20aca0054360fbcdef956a8242f48ad68e0ec67757f21d48e28")
 }
 
-func startPyroscopeImage(t *testing.T, net *dockertest.Network, image string) string {
+func startPyroscopeImage(t *testing.T, net *dockertest.Network, image string, extraArgs ...string) string {
 	t.Helper()
 	c := dockertest.StartContainer(t, dockertest.ContainerRequest{
 		Image: image,
-		Cmd: []string{
+		Cmd: append([]string{
 			"-architecture.storage=v2",
 			"-write-path=segment-writer",
 			"-validation.disable-label-sanitization=true",
 			"-segment-writer.min-ready-duration=0s",
 			"-segment-writer.readiness-check-ring-health=false",
 			"-metastore.min-ready-duration=0s",
-		},
+		}, extraArgs...),
 		ExposedPorts:   []string{"4040/tcp"},
 		Network:        net.Name,
 		NetworkAliases: []string{"pyroscope"},
