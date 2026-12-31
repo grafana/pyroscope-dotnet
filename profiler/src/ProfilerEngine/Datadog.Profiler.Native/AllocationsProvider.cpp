@@ -19,6 +19,7 @@
 #include "RawSampleTransformer.h"
 #include "SampleValueTypeProvider.h"
 
+#include <atomic>
 #include <chrono>
 
 #include "shared/src/native-src/com_ptr.h"
@@ -33,6 +34,7 @@ AllocationsProvider::AllocationsProvider(
     RawSampleTransformer* rawSampleTransformer,
     IConfiguration* pConfiguration,
     ISampledAllocationsListener* pListener,
+    bool shouldQueueSamples,
     MetricsRegistry& metricsRegistry,
     CallstackProvider pool,
     shared::pmr::memory_resource* memoryResource)
@@ -45,6 +47,7 @@ AllocationsProvider::AllocationsProvider(
         rawSampleTransformer,
         pConfiguration,
         pListener,
+        shouldQueueSamples,
         metricsRegistry,
         std::move(pool),
         memoryResource)
@@ -59,6 +62,7 @@ AllocationsProvider::AllocationsProvider(
     RawSampleTransformer* rawSampleTransformer,
     IConfiguration* pConfiguration,
     ISampledAllocationsListener* pListener,
+    bool shouldQueueSamples,
     MetricsRegistry& metricsRegistry,
     CallstackProvider pool,
     shared::pmr::memory_resource* memoryResource) :
@@ -70,6 +74,7 @@ AllocationsProvider::AllocationsProvider(
     _sampler(pConfiguration->AllocationSampleLimit(), pConfiguration->GetUploadInterval()),
     _sampleLimit(pConfiguration->AllocationSampleLimit()),
     _pConfiguration(pConfiguration),
+    _shouldQueueSamples(shouldQueueSamples),
     _callstackProvider{std::move(pool)},
     _metricsRegistry{metricsRegistry},
     _addTypeAsLeaf{pConfiguration->IsAllocationTypeLeafEnabled()}
@@ -116,12 +121,14 @@ void AllocationsProvider::OnAllocation(uint32_t allocationKind,
 
     uint32_t hrCollectStack = E_FAIL;
     const auto result = pStackFramesCollector->CollectStackSample(threadInfo.get(), &hrCollectStack);
-    static uint64_t failureCount = 0;
-    if ((result->GetFramesCount() == 0) && (failureCount % 100 == 0))
+    static std::atomic<uint64_t> failureCount{0};
+    if (result->GetFramesCount() == 0)
     {
         // log every 100 failures (every ~10 MB worse case)
-        failureCount++;
-        Log::Warn("Failed to walk ", failureCount, " stacks for sampled allocation: ", HResultConverter::ToStringWithCode(hrCollectStack));
+        if (failureCount.fetch_add(1) % 100 == 0)
+        {
+            Log::Warn("Failed to walk ", failureCount.load(), " stacks for sampled allocation: ", HResultConverter::ToStringWithCode(hrCollectStack));
+        }
         return;
     }
 
@@ -136,6 +143,9 @@ void AllocationsProvider::OnAllocation(uint32_t allocationKind,
     rawSample.AllocationSize = objectSize;
     rawSample.Address = address;
     rawSample.MethodTable = classId;
+    // AllocationTick is raised on the allocating thread: its labels apply to this allocation,
+    // as in OnAllocationSampled (.NET 10+)
+    rawSample.Tags.AsyncSafeCopy(threadInfo->GetTags());
 
     if (_addTypeAsLeaf)
     {
@@ -148,7 +158,10 @@ void AllocationsProvider::OnAllocation(uint32_t allocationKind,
         _pListener->OnAllocation(rawSample);
     }
 
-    Add(std::move(rawSample));
+    if (_shouldQueueSamples)
+    {
+        Add(std::move(rawSample));
+    }
     _sampledAllocationsCountMetric->Incr();
     _sampledAllocationsSizeMetric->Add((double_t)objectSize);
 }
@@ -161,6 +174,13 @@ void AllocationsProvider::OnAllocationSampled(
     uint64_t objectSize,
     uint64_t allocationByteOffset)
 {
+    // The CLR raises AllocationSampled with an address of 0 for a failed allocation,
+    // just before it throws an OutOfMemoryException: nothing was allocated, so there is nothing to count.
+    if (address == 0)
+    {
+        return;
+    }
+
     // TODO: deal with .NET+ AllocationSampled event and find a way to upscale the values
     // look at https://github.com/DataDog/dd-trace-dotnet/pull/4236
 
@@ -192,12 +212,14 @@ void AllocationsProvider::OnAllocationSampled(
 
     uint32_t hrCollectStack = E_FAIL;
     const auto result = pStackFramesCollector->CollectStackSample(threadInfo.get(), &hrCollectStack);
-    static uint64_t failureCount = 0;
-    if ((result->GetFramesCount() == 0) && (failureCount % 100 == 0))
+    static std::atomic<uint64_t> failureCount{0};
+    if (result->GetFramesCount() == 0)
     {
         // log every 100 failures (every ~10 MB worse case)
-        failureCount++;
-        Log::Warn("Failed to walk ", failureCount, " stacks for sampled allocation: ", HResultConverter::ToStringWithCode(hrCollectStack));
+        if (failureCount.fetch_add(1) % 100 == 0)
+        {
+            Log::Warn("Failed to walk ", failureCount.load(), " stacks for sampled allocation: ", HResultConverter::ToStringWithCode(hrCollectStack));
+        }
         return;
     }
 
@@ -228,7 +250,10 @@ void AllocationsProvider::OnAllocationSampled(
         _pListener->OnAllocation(rawSample);
     }
 
-    Add(std::move(rawSample));
+    if (_shouldQueueSamples)
+    {
+        Add(std::move(rawSample));
+    }
     _sampledAllocationsCountMetric->Incr();
     _sampledAllocationsSizeMetric->Add((double_t)objectSize);
 }
@@ -249,12 +274,14 @@ void AllocationsProvider::OnAllocation(std::chrono::nanoseconds timestamp,
     _totalAllocationsSizeMetric->Add((double_t)allocationAmount);
 
     // avoid the case where the ClrStackWalk event has been missed for the AllocationTick
-    static uint64_t failureCount = 0;
-    if ((stack.size() == 0) && (failureCount % 1000 == 0))
+    static std::atomic<uint64_t> failureCount{0};
+    if (stack.size() == 0)
     {
         // log every 1000 failures
-        failureCount++;
-        Log::Info("Failed to get ", failureCount, " call stacks for sampled allocation");
+        if (failureCount.fetch_add(1) % 1000 == 0)
+        {
+            Log::Info("Failed to get ", failureCount.load(), " call stacks for sampled allocation");
+        }
         return;
     }
 
@@ -332,7 +359,10 @@ void AllocationsProvider::OnAllocation(std::chrono::nanoseconds timestamp,
         _pListener->OnAllocation(rawSample);
     }
 
-    Add(std::move(rawSample));
+    if (_shouldQueueSamples)
+    {
+        Add(std::move(rawSample));
+    }
     _sampledAllocationsCountMetric->Incr();
 
     // TODO: don't create that metric if running under .NET Framework

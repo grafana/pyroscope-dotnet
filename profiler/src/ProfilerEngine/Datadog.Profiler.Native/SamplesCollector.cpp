@@ -45,12 +45,10 @@ std::chrono::steady_clock::duration randomFirstInterval(std::chrono::nanoseconds
 SamplesCollector::SamplesCollector(
     IConfiguration* configuration,
     IThreadsCpuManager* pThreadsCpuManager,
-    IExporter* exporter,
-    IMetricsSender* metricsSender) :
+    IExporter* exporter) :
     _uploadInterval{configuration->GetUploadInterval()},
     _intervalStart{},
     _pThreadsCpuManager{pThreadsCpuManager},
-    _metricsSender{metricsSender},
     _exporter{exporter},
     _cachedSample{std::make_shared<Sample>(0ns, std::string_view{}, Callstack::MaxFrames)}
 {
@@ -59,23 +57,6 @@ SamplesCollector::SamplesCollector(
 void SamplesCollector::Register(ISamplesProvider* samplesProvider)
 {
     _samplesProviders.push_front(std::make_pair(samplesProvider, 0));
-}
-
-std::size_t SamplesCollector::GetPendingSamplesCount() const
-{
-    std::size_t pending = 0;
-
-    for (auto const& [provider, _] : _samplesProviders)
-    {
-        pending += provider->GetPendingSamplesCount();
-    }
-
-    for (auto const& [provider, _] : _batchedSamplesProviders)
-    {
-        pending += provider->GetPendingSamplesCount();
-    }
-
-    return pending;
 }
 
 void SamplesCollector::RegisterBatchedProvider(IBatchedSamplesProvider* batchedSamplesProvider)
@@ -175,8 +156,6 @@ void SamplesCollector::ExportInterval(bool lastCall)
 
 void SamplesCollector::Export(ProfileTime &startTime, ProfileTime &endTime, bool lastCall)
 {
-    bool success = false;
-
     try
     {
         std::lock_guard lock(_exportLock);
@@ -198,15 +177,13 @@ void SamplesCollector::Export(ProfileTime &startTime, ProfileTime &endTime, bool
             batchedSamplesProvider.second = 0;
         }
 
-        success = _exporter->Export(startTime, endTime, lastCall);
+        _exporter->Export(startTime, endTime, lastCall);
     }
     catch (std::exception const& ex)
     {
-        SendHeartBeatMetric(false);
         Log::Error("An exception occurred during export: ", ex.what());
     }
 
-    SendHeartBeatMetric(success);
     _pThreadsCpuManager->LogCpuTimes();
 }
 
@@ -233,14 +210,6 @@ void SamplesCollector::CollectSamples(std::forward_list<std::pair<ISamplesProvid
         {
             Log::Error("An exception occurred while collecting samples: ", ex.what());
         }
-    }
-}
-
-void SamplesCollector::SendHeartBeatMetric(bool success)
-{
-    if (_metricsSender != nullptr)
-    {
-        _metricsSender->Counter(SuccessfulExportsMetricName, 1, {{"success", success ? "1" : "0"}});
     }
 }
 

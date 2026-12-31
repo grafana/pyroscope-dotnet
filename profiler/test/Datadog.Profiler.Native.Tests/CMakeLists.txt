@@ -54,7 +54,7 @@ elseif (ISARM)
 endif()
 
 SET(TEST_EXECUTABLE_NAME "Datadog.Profiler.Native.Tests")
-SET(PROFILER_SHARED ${CMAKE_SOURCE_DIR}/src/ProfilerEngine/Datadog.Profiler.Native)
+SET(PROFILER_SHARED ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ProfilerEngine/Datadog.Profiler.Native)
 
 SET(TEST_OUTPUT_DIR ${OUTPUT_BUILD_DIR}/bin/${TEST_EXECUTABLE_NAME})
 SET(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${TEST_OUTPUT_DIR})
@@ -67,8 +67,14 @@ add_executable(${TEST_EXECUTABLE_NAME}
     ${PROFILER_NATIVE_TEST_SRC}
     # Supplies the COM IIDs needed by CorProfilerCallback tests.
     ../../src/ProfilerEngine/Datadog.Profiler.Native/DllMain.cpp
+    ${PROFILER_SHARED}/ReferenceChainTraverser.cpp
     ../../src/ProfilerEngine/Datadog.Profiler.Native.Linux/OsSpecificApi.cpp
 )
+
+# DD_TEST is also defined on Pyroscope.Profiler.Native.static. Record edges only in this executable.
+set_source_files_properties(${PROFILER_SHARED}/ReferenceChainTraverser.cpp PROPERTIES COMPILE_DEFINITIONS DD_TEST_REFERENCE_EDGES)
+
+target_compile_options(Datadog.Profiler.Native.Tests PRIVATE -Wc++20-extensions)
 
 # Define directories includes
 target_include_directories(${TEST_EXECUTABLE_NAME}
@@ -97,7 +103,6 @@ target_link_libraries(${TEST_EXECUTABLE_NAME}
   -static-libgcc
   -static-libstdc++
   ${DD_CXX_FILESYSTEM_LIBRARIES}
-  -Wc++20-extensions
 )
 
 gtest_discover_tests(${TEST_EXECUTABLE_NAME})

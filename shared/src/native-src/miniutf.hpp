@@ -19,6 +19,9 @@
  * THE SOFTWARE.
  */
 
+// Vendored MiniUTF (Dropbox): clang-tidy findings are not reported for this file.
+// NOLINTBEGIN
+
 #pragma once
 
 #include <cstdint>
@@ -110,3 +113,5 @@ std::string nfc(const std::string & str, bool * replacement_flag = nullptr);
 std::string nfd(const std::string & str, bool * replacement_flag = nullptr);
 
 } // namespace miniutf
+
+// NOLINTEND
