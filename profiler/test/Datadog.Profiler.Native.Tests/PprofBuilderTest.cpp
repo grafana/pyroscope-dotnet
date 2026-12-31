@@ -178,3 +178,23 @@ TEST(PprofBuilderTest, LinesInOneFunctionShareTheFunctionButGetTheirOwnLocations
     EXPECT_EQ(profile.location(0).line(0).line(), 14);
     EXPECT_EQ(profile.location(1).line(0).line(), 17);
 }
+
+TEST(PprofBuilderTest, FramesWithAndWithoutLineOfOneFunctionGetTheirOwnLocations)
+{
+    auto profile = BuildProfileWithFrames({
+        {"Shop", "Shop.Orders!OrderService.Hash", "/src/Shop/Orders/OrderService.cs", 12, 0},
+        {"Shop", "Shop.Orders!OrderService.Hash", "/src/Shop/Orders/OrderService.cs", 12, 14},
+        {"Shop", "Shop.Orders!OrderService.Hash", "/src/Shop/Orders/OrderService.cs", 12, 0},
+        {"Shop", "Shop.Orders!OrderService.Hash", "/src/Shop/Orders/OrderService.cs", 12, 14},
+    });
+
+    ASSERT_EQ(profile.function_size(), 1);
+    ASSERT_EQ(profile.location_size(), 2);
+    EXPECT_EQ(profile.location(0).line(0).line(), 0);
+    EXPECT_EQ(profile.location(1).line(0).line(), 14);
+    ASSERT_EQ(profile.sample(0).location_id_size(), 4);
+    for (int i = 0; i < 4; ++i)
+    {
+        EXPECT_EQ(profile.sample(0).location_id(i), profile.location(i % 2).id());
+    }
+}

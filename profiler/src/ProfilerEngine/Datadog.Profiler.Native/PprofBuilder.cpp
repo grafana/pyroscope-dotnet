@@ -114,9 +114,9 @@ int64_t PprofBuilder::AddString(const std::string_view& keyNotOwned)
     return id;
 }
 
-int64_t PprofBuilder::AddFunction(int64_t functionName, int64_t moduleName, int64_t filename, uint32_t startLine)
+PprofBuilder::FunctionIds& PprofBuilder::AddFunction(int64_t functionName, int64_t moduleName, int64_t filename, uint32_t startLine)
 {
-    std::tuple<int64_t, int64_t, int64_t, uint32_t> key(moduleName, filename, functionName, startLine);
+    std::tuple<int64_t, int64_t, int64_t, uint32_t> key(functionName, moduleName, filename, startLine);
     auto it = _functions.find(key);
     if (it != _functions.end())
     {
@@ -128,28 +128,39 @@ int64_t PprofBuilder::AddFunction(int64_t functionName, int64_t moduleName, int6
     pFunction->set_name(functionName);
     pFunction->set_filename(filename);
     pFunction->set_start_line(startLine);
-    _functions.insert(std::make_pair(key, id));
-    return id;
+    return _functions.insert(std::make_pair(key, FunctionIds{id, 0})).first->second;
 }
 
 int64_t PprofBuilder::AddLocation(int64_t functionName, int64_t moduleName, int64_t filename, uint32_t startLine, uint32_t line)
 {
     // One function per method, one location per line inside it.
-    auto functionId = AddFunction(functionName, moduleName, filename, startLine);
-    std::pair<int64_t, uint32_t> key(functionId, line);
-    auto it = _locations.find(key);
-    if (it != _locations.end())
+    auto& ids = AddFunction(functionName, moduleName, filename, startLine);
+    if (line == 0)
     {
-        return it->second;
+        // Without debug info every frame ends here, after a single lookup.
+        if (ids.LocationWithoutLine == 0)
+        {
+            ids.LocationWithoutLine = NewLocation(ids.Function, 0);
+        }
+        return ids.LocationWithoutLine;
     }
+
+    auto [it, inserted] = _locations.try_emplace({ids.Function, line}, 0);
+    if (inserted)
+    {
+        it->second = NewLocation(ids.Function, line);
+    }
+    return it->second;
+}
+
+int64_t PprofBuilder::NewLocation(int64_t functionId, uint32_t line)
+{
     int64_t id = (int64_t)_profile.location_size() + 1;
-    assert(_profile.location_size() == _locations.size());
     auto* pLocation = _profile.add_location();
     pLocation->set_id(id);
     auto* pLine = pLocation->add_line();
     pLine->set_function_id(functionId);
     pLine->set_line(line);
-    _locations.insert(std::make_pair(key, id));
     return id;
 }
 
