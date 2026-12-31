@@ -91,7 +91,10 @@ DataDog/dd-trace-dotnet contains both a **tracer** and a **profiler**.
 Our fork only uses the **profiler** — the tracer is completely removed.
 
 What we strip from DataDog on every merge:
-- `tracer/` — we don't use the Datadog tracer at all
+- `tracer/` — we don't use the Datadog tracer at all. The one exception is
+  `tracer/build/_build/version.props`: it holds the SDK version that the profiler build reads
+  (CMake, MSBuild and `dd_version.h`), so we keep upstream's file and its version bump arrives
+  with every merge. Never edit it by hand and never delete it.
 - `profiler/src/Demos/`, `profiler/src/Tools/` — upstream demo code we don't need
 - C# tests in `profiler/test/` — we keep only the C++ unit tests
 - `shared/test/` — upstream shared test code
@@ -150,16 +153,28 @@ related to the tracer, Azure CI, upstream demos, or upstream .github workflows, 
 
    e. Remove what the fork doesn't carry:
       ```
-      git rm -rfq --ignore-unmatch tracer profiler/src/Demos profiler/src/Tools shared/src/Datadog.Trace.ClrProfiler.Native shared/test .azure-pipelines .gitlab .gitlab-ci.yml docs profiler/docs
+      git rm -rfq --ignore-unmatch -- tracer ':(exclude)tracer/build/_build/version.props' profiler/src/Demos profiler/src/Tools shared/src/Datadog.Trace.ClrProfiler.Native shared/test .azure-pipelines .gitlab .gitlab-ci.yml docs profiler/docs
       git rm -rfq --ignore-unmatch profiler/test/Datadog.Profiler.IntegrationTests profiler/test/RuntimeMetrics.Tests profiler/test/Directory.Build.props
       git rm -rfq --ignore-unmatch build/cmake/FindSpdlog.cmake build/cmake/FindManagedLoader.cmake shared/src/native-lib/spdlog
       ```
 
-   f. Keep our deletions, where we deleted a file and upstream changed it:
+      The `:(exclude)` keeps upstream's `tracer/build/_build/version.props`, the only file the
+      fork carries from `tracer/`. Step f checks it.
+
+   f. Keep our deletions, where we deleted a file and upstream changed it. This never removes
+      `tracer/build/_build/version.props`, which is a `DU` conflict when `<base>` doesn't have it yet:
       ```
-      git status --porcelain | grep '^DU ' | cut -c4- | git rm -fq --pathspec-from-file=-
+      git status --porcelain | grep '^DU ' | cut -c4- | grep -vx 'tracer/build/_build/version.props' | git rm -fq --pathspec-from-file=-
       ```
       Here and in the next step, `No pathspec was given` means there is nothing to remove.
+
+      Then make sure the version file exists and holds the version being merged:
+      ```
+      grep -o '<DD_VersionPrefix>[^<]*' tracer/build/_build/version.props
+      ```
+      It must print `<DD_VersionPrefix><version>`. If the file is missing or conflicted, or shows
+      an older version, take upstream's file:
+      `git checkout <ref> -- tracer/build/_build/version.props`, then run the check again.
 
    g. Remove files that upstream added under `.github` and `.claude`:
       ```
