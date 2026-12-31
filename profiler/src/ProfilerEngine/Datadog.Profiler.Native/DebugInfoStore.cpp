@@ -34,7 +34,7 @@ DebugInfoStore::DebugInfoStore(ICorProfilerInfo4* profilerInfo, IConfiguration* 
 {
 }
 
-SymbolDebugInfo DebugInfoStore::Get(ModuleID moduleId, mdMethodDef methodDef)
+SymbolDebugInfo DebugInfoStore::Get(ModuleID moduleId, mdMethodDef methodDef, const ModuleUnloads::Snapshot& unloads)
 {
     if (!_isEnabled)
     {
@@ -53,17 +53,10 @@ SymbolDebugInfo DebugInfoStore::Get(ModuleID moduleId, mdMethodDef methodDef)
         return *symbol;
     }
 
-    std::uint64_t unloadCount;
-    {
-        std::shared_lock lock(_modulesMutex);
-        unloadCount = _unloadCount;
-    }
-
     auto info = ParseModuleDebugInfo(moduleId);
 
     std::unique_lock lock(_modulesMutex);
-    // A module was unloaded meanwhile: this ModuleID may already be reused.
-    if (unloadCount != _unloadCount)
+    if (unloads.IsUnloaded(moduleId))
     {
         return GetSymbol(info, moduleId, methodDef);
     }
@@ -76,7 +69,6 @@ SymbolDebugInfo DebugInfoStore::Get(ModuleID moduleId, mdMethodDef methodDef)
 void DebugInfoStore::RemoveModule(ModuleID moduleId)
 {
     std::unique_lock lock(_modulesMutex);
-    ++_unloadCount;
     auto it = _modulesInfo.find(moduleId);
     if (it != _modulesInfo.end())
     {

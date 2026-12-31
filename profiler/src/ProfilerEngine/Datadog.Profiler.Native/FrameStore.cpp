@@ -77,9 +77,9 @@ std::pair<bool, FrameInfoView> FrameStore::GetFrame(uintptr_t instructionPointer
 
 void FrameStore::RemoveModule(ModuleID moduleId)
 {
+    _unloads.Add(moduleId);
     {
         std::lock_guard<std::mutex> lock(_methodsLock);
-        ++_unloadCount;
         for (auto it = _methods.begin(); it != _methods.end();)
         {
             auto current = it++;
@@ -89,11 +89,6 @@ void FrameStore::RemoveModule(ModuleID moduleId)
             }
         }
     }
-    RemoveSourceInfo(moduleId);
-}
-
-void FrameStore::RemoveSourceInfo(ModuleID moduleId)
-{
     _nativeToILMap.RemoveModule(moduleId);
     if (_pDebugInfoStore != nullptr)
     {
@@ -182,7 +177,7 @@ std::pair<bool, FrameInfoView> FrameStore::GetFrame(uintptr_t instructionPointer
         }
     }
 
-    const auto unloadCount = _unloadCount.load();
+    const ModuleUnloads::Snapshot unloads(_unloads);
     HRESULT hr;
     std::optional<FunctionID> functionId;
     if (_pManagedCodeCache == nullptr)
@@ -237,7 +232,7 @@ std::pair<bool, FrameInfoView> FrameStore::GetFrame(uintptr_t instructionPointer
 
         // The code cache keeps the ranges of unloaded modules. The runtime must not be asked
         // about their FunctionIDs, so check that the code is still there.
-        if (unloadCount != 0 && !IsMethodCached(functionId.value()))
+        if (unloads.HasPreviousUnloads() && !IsMethodCached(functionId.value()))
         {
             auto result = GetFunctionFromIP(instructionPointer);
             if (!result.has_value() || FAILED(result->first))
@@ -248,23 +243,22 @@ std::pair<bool, FrameInfoView> FrameStore::GetFrame(uintptr_t instructionPointer
         }
     }
 
-    auto managedFrame = GetManagedFrame(functionId.value(), unloadCount);
+    auto managedFrame = GetManagedFrame(functionId.value(), unloads);
     auto frame = managedFrame.View;
 
     // Only methods with lines in a pdb have a token, so this costs nothing when debug info is off.
     if (managedFrame.Method != mdMethodDefNil && _pDebugInfoStore != nullptr)
     {
-        auto ilOffset = _nativeToILMap.GetILOffset(functionId.value(), managedFrame.Module, instructionPointer, isReturnAddress);
+        auto ilOffset = _nativeToILMap.GetILOffset(functionId.value(), managedFrame.Module, instructionPointer, isReturnAddress, unloads);
         if (ilOffset.has_value())
         {
             frame.Line = _pDebugInfoStore->GetLine(managedFrame.Module, managedFrame.Method, ilOffset.value());
         }
     }
 
-    // A module was unloaded during the lookup: drop what was cached from IDs that may be reused.
-    if (unloadCount != _unloadCount.load())
+    // The line may come from the next module with the same ID.
+    if (frame.Line != 0 && unloads.IsUnloaded(managedFrame.Module))
     {
-        RemoveSourceInfo(managedFrame.Module);
         frame.Line = 0;
     }
     return {true, frame};
@@ -289,7 +283,7 @@ std::string FrameStore::FormatFrame(
     return builder.str();
 }
 
-FrameStore::ManagedFrame FrameStore::GetManagedFrame(FunctionID functionId, std::uint64_t unloadCount)
+FrameStore::ManagedFrame FrameStore::GetManagedFrame(FunctionID functionId, const ModuleUnloads::Snapshot& unloads)
 {
     {
         std::lock_guard<std::mutex> lock(_methodsLock);
@@ -349,7 +343,7 @@ FrameStore::ManagedFrame FrameStore::GetManagedFrame(FunctionID functionId, std:
             return StoreMethod(
                 functionId,
                 {UnknownManagedAssembly, FormatFrame("", UnknownManagedType, "", methodName, methodGenericParameters), "", 0, moduleId},
-                unloadCount);
+                unloads);
         }
 
         pTypeDesc = &typeDesc;
@@ -358,7 +352,7 @@ FrameStore::ManagedFrame FrameStore::GetManagedFrame(FunctionID functionId, std:
     // build the frame from namespace, type and method names
     std::string managedFrame = FormatFrame(pTypeDesc->Namespace, pTypeDesc->Type, pTypeDesc->Parameters, methodName, methodGenericParameters);
 
-    auto debugInfo = _pDebugInfoStore->Get(moduleId, mdTokenFunc);
+    auto debugInfo = _pDebugInfoStore->Get(moduleId, mdTokenFunc, unloads);
 
     // Code of a generic method is also collectible when one of the type arguments is.
     if (!debugInfo.HasLines || IsCollectibleClass(classId) ||
@@ -370,10 +364,10 @@ FrameStore::ManagedFrame FrameStore::GetManagedFrame(FunctionID functionId, std:
     return StoreMethod(
         functionId,
         {pTypeDesc->Assembly, std::move(managedFrame), debugInfo.File, debugInfo.StartLine, moduleId, mdTokenFunc},
-        unloadCount);
+        unloads);
 }
 
-FrameStore::ManagedFrame FrameStore::StoreMethod(FunctionID functionId, FrameInfo method, std::uint64_t unloadCount)
+FrameStore::ManagedFrame FrameStore::StoreMethod(FunctionID functionId, FrameInfo method, const ModuleUnloads::Snapshot& unloads)
 {
     std::lock_guard<std::mutex> lock(_methodsLock);
 
@@ -386,8 +380,7 @@ FrameStore::ManagedFrame FrameStore::StoreMethod(FunctionID functionId, FrameInf
     }
 
     ManagedFrame result{it->second, it->second.Module, it->second.Method};
-    // A module was unloaded meanwhile: this FunctionID may already be reused.
-    if (inserted && unloadCount != _unloadCount.load())
+    if (inserted && unloads.IsUnloaded(result.Module))
     {
         _unloadedMethods.push_back(_methods.extract(it));
     }

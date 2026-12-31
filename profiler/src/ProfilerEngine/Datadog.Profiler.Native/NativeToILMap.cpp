@@ -170,7 +170,7 @@ std::size_t NativeToILMap::SizeOf(const FunctionMaps& maps)
     return size;
 }
 
-std::optional<std::uint32_t> NativeToILMap::GetILOffset(FunctionID functionId, ModuleID moduleId, std::uintptr_t ip, bool isReturnAddress)
+std::optional<std::uint32_t> NativeToILMap::GetILOffset(FunctionID functionId, ModuleID moduleId, std::uintptr_t ip, bool isReturnAddress, const ModuleUnloads::Snapshot& unloads)
 {
     if (_pProfilerInfo == nullptr)
     {
@@ -192,7 +192,6 @@ std::optional<std::uint32_t> NativeToILMap::GetILOffset(FunctionID functionId, M
         return false;
     };
 
-    std::uint64_t unloadCount;
     {
         std::lock_guard<std::mutex> lock(_lock);
         auto it = _functions.find(functionId);
@@ -209,7 +208,6 @@ std::optional<std::uint32_t> NativeToILMap::GetILOffset(FunctionID functionId, M
                 return std::nullopt;
             }
         }
-        unloadCount = _unloadCount;
     }
 
     // The runtime is queried without holding the lock: RemoveModule runs from a
@@ -221,8 +219,7 @@ std::optional<std::uint32_t> NativeToILMap::GetILOffset(FunctionID functionId, M
     }
 
     std::lock_guard<std::mutex> lock(_lock);
-    // A module was unloaded meanwhile: these IDs and addresses may already be reused.
-    if (unloadCount != _unloadCount)
+    if (unloads.IsUnloaded(moduleId))
     {
         return std::nullopt;
     }
@@ -292,7 +289,6 @@ bool NativeToILMap::MakeRoom(std::size_t size)
 void NativeToILMap::RemoveModule(ModuleID moduleId)
 {
     std::lock_guard<std::mutex> lock(_lock);
-    ++_unloadCount;
     std::erase_if(_functions, [this, moduleId](const auto& function) {
         if (function.second.Module != moduleId)
         {

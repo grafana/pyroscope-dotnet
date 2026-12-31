@@ -13,6 +13,7 @@
 
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -440,25 +441,31 @@ public:
     int FunctionInfoCount = 0;
 };
 
+// Like DebugInfoStore, only Get() loads the lines of a module.
 class FakeDebugInfoStore : public IDebugInfoStore
 {
 public:
-    SymbolDebugInfo Get(ModuleID, mdMethodDef) override
+    SymbolDebugInfo Get(ModuleID moduleId, mdMethodDef, const ModuleUnloads::Snapshot& unloads) override
     {
         if (OnGet)
         {
             OnGet();
         }
+        if (!unloads.IsUnloaded(moduleId))
+        {
+            _loadedModules.insert(moduleId);
+        }
         return {"/src/Plugin.cs", 7, HasLines};
     }
 
-    std::uint32_t GetLine(ModuleID, mdMethodDef, std::uint32_t) override
+    std::uint32_t GetLine(ModuleID moduleId, mdMethodDef, std::uint32_t ilOffset) override
     {
-        return 9;
+        return _loadedModules.count(moduleId) != 0 ? 9 + ilOffset : 0;
     }
 
     void RemoveModule(ModuleID moduleId) override
     {
+        _loadedModules.erase(moduleId);
         RemovedModules.push_back(moduleId);
     }
 
@@ -468,6 +475,9 @@ public:
     std::function<void()> OnGet;
     bool HasLines = true;
     std::vector<ModuleID> RemovedModules;
+
+private:
+    std::set<ModuleID> _loadedModules;
 };
 
 } // namespace
@@ -506,11 +516,11 @@ protected:
         ON_CALL(profiler, GetCodeInfo3).WillByDefault([oneBlock](FunctionID, ReJITID, ULONG32, ULONG32* pCount, COR_PRF_CODE_INFO* pItems) {
             return oneBlock(pCount, pItems);
         });
-        ON_CALL(profiler, GetILToNativeMapping2).WillByDefault([](FunctionID, ReJITID, ULONG32, ULONG32* pCount, COR_DEBUG_IL_TO_NATIVE_MAP* pItems) {
+        ON_CALL(profiler, GetILToNativeMapping2).WillByDefault([this](FunctionID, ReJITID, ULONG32, ULONG32* pCount, COR_DEBUG_IL_TO_NATIVE_MAP* pItems) {
             *pCount = 1;
             if (pItems != nullptr)
             {
-                pItems[0] = {0, 0, 0};
+                pItems[0] = {ilOffset, 0, 0};
             }
             return S_OK;
         });
@@ -520,6 +530,7 @@ protected:
     MockMetaDataImport second{WStr("Plugins.Second"), WStr("Run")};
     SingleMethodProfilerInfo profiler;
     FakeDebugInfoStore debugInfoStore;
+    ULONG32 ilOffset = 0;
 };
 
 TEST_F(FrameStoreUnloadTest, RemoveModule_ReusedFunctionIdIsResolvedAgainAndOldViewsStayValid)
@@ -549,6 +560,51 @@ TEST_F(FrameStoreUnloadTest, RemoveModule_OtherModulesStayCached)
     EXPECT_EQ(profiler.FunctionInfoCount, 1);
 }
 
+TEST_F(FrameStoreUnloadTest, GetFrame_AnotherModuleUnloadedDuringTheLookupKeepsTheLines)
+{
+    FrameStore frameStore(&profiler, nullptr, &debugInfoStore, nullptr);
+    EXPECT_EQ(frameStore.GetFrame(Ip).second.Line, 9u);
+
+    EXPECT_CALL(profiler, GetFunctionFromIP)
+        .WillOnce([&](LPCBYTE, FunctionID* pFunctionId) {
+            frameStore.RemoveModule(Module + 1);
+            *pFunctionId = Function;
+            return S_OK;
+        })
+        .WillRepeatedly([](LPCBYTE, FunctionID* pFunctionId) {
+            *pFunctionId = Function;
+            return S_OK;
+        });
+    EXPECT_EQ(frameStore.GetFrame(Ip).second.Line, 9u);
+    EXPECT_EQ(frameStore.GetFrame(Ip).second.Line, 9u);
+    EXPECT_EQ(profiler.FunctionInfoCount, 1);
+}
+
+TEST_F(FrameStoreUnloadTest, GetFrame_MethodResolvedDuringAnUnrelatedUnloadIsCachedWithItsLines)
+{
+    FrameStore frameStore(&profiler, nullptr, &debugInfoStore, nullptr);
+    debugInfoStore.OnGet = [&] { frameStore.RemoveModule(Module + 1); };
+
+    EXPECT_EQ(frameStore.GetFrame(Ip).second.Line, 9u);
+    EXPECT_EQ(frameStore.GetFrame(Ip).second.Line, 9u);
+    EXPECT_EQ(profiler.FunctionInfoCount, 1);
+}
+
+TEST_F(FrameStoreUnloadTest, GetFrame_MoreUnloadsThanRememberedDoNotLoseLines)
+{
+    FrameStore frameStore(&profiler, nullptr, &debugInfoStore, nullptr);
+    debugInfoStore.OnGet = [&] {
+        debugInfoStore.OnGet = nullptr;
+        for (std::size_t i = 0; i <= ModuleUnloads::Capacity; ++i)
+        {
+            frameStore.RemoveModule(Module + 1);
+        }
+    };
+
+    EXPECT_EQ(frameStore.GetFrame(Ip).second.Line, 0u);
+    EXPECT_EQ(frameStore.GetFrame(Ip).second.Line, 9u);
+}
+
 TEST_F(FrameStoreUnloadTest, GetFrame_ModuleUnloadedDuringTheLookupIsNotCached)
 {
     FrameStore frameStore(&profiler, nullptr, &debugInfoStore, nullptr);
@@ -560,10 +616,13 @@ TEST_F(FrameStoreUnloadTest, GetFrame_ModuleUnloadedDuringTheLookupIsNotCached)
 
     auto [_, oldFrame] = frameStore.GetFrame(Ip);
     EXPECT_EQ(oldFrame.Line, 0u);
-    // dropped again at the end of the lookup, in case it was filled after the unload
-    EXPECT_THAT(debugInfoStore.RemovedModules, ElementsAre(Module, Module));
+    EXPECT_EQ(debugInfoStore.GetLine(Module, 0x06000001, 0), 0u);
 
-    EXPECT_EQ(frameStore.GetFrame(Ip).second.Frame, "Plugins!Second.Run");
+    // The IL map must be the one of the new method too.
+    ilOffset = 5;
+    auto newFrame = frameStore.GetFrame(Ip).second;
+    EXPECT_EQ(newFrame.Frame, "Plugins!Second.Run");
+    EXPECT_EQ(newFrame.Line, 14u);
     EXPECT_EQ(oldFrame.Frame, "Plugins!First.Run");
 }
 

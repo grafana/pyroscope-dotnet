@@ -19,6 +19,7 @@ constexpr ULONG32 Prolog = 0xFFFFFFFE;
 constexpr ULONG32 Epilog = 0xFFFFFFFD;
 
 constexpr FunctionID Function = 0xF1;
+ModuleUnloads Unloads;
 constexpr ModuleID Module = 0xA1;
 constexpr ModuleID OtherModule = 0xA2;
 
@@ -170,7 +171,7 @@ int Scan(NativeToILMap& map, FakeRuntime& runtime, FunctionID first, FunctionID 
     const auto before = runtime.Calls;
     for (auto function = first; function <= last; ++function)
     {
-        EXPECT_EQ(map.GetILOffset(function, Module, function * 0x100 + 0x10, false), function);
+        EXPECT_EQ(map.GetILOffset(function, Module, function * 0x100 + 0x10, false, ModuleUnloads::Snapshot(Unloads)), function);
     }
     return runtime.Calls - before;
 }
@@ -263,14 +264,14 @@ TEST(NativeToILMapTest, GetILOffset_MapsHotAndColdBlocksOfACodeVersion)
     ExpectInfo9Runtime(profiler, 1);
     NativeToILMap map(&profiler);
 
-    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x04, false), 0x00u);
-    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x10, false), 0x02u);
-    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x20, false), 0x02u);
-    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x30, false), 0x08u);
+    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x04, false, ModuleUnloads::Snapshot(Unloads)), 0x00u);
+    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x10, false, ModuleUnloads::Snapshot(Unloads)), 0x02u);
+    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x20, false, ModuleUnloads::Snapshot(Unloads)), 0x02u);
+    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x30, false, ModuleUnloads::Snapshot(Unloads)), 0x08u);
     // native offset 0x48 lives in the cold block
-    EXPECT_EQ(map.GetILOffset(Function, Module, ColdStart + 0x08, false), 0x10u);
+    EXPECT_EQ(map.GetILOffset(Function, Module, ColdStart + 0x08, false, ModuleUnloads::Snapshot(Unloads)), 0x10u);
     // the epilog is attributed to the statement before it
-    EXPECT_EQ(map.GetILOffset(Function, Module, ColdStart + 0x18, false), 0x10u);
+    EXPECT_EQ(map.GetILOffset(Function, Module, ColdStart + 0x18, false, ModuleUnloads::Snapshot(Unloads)), 0x10u);
 }
 
 TEST(NativeToILMapTest, GetILOffset_UnmappedCodeHasNoILOffsetAndIsNotReloaded)
@@ -281,8 +282,8 @@ TEST(NativeToILMapTest, GetILOffset_UnmappedCodeHasNoILOffsetAndIsNotReloaded)
 
     for (int i = 0; i < 10; ++i)
     {
-        EXPECT_FALSE(map.GetILOffset(Function, Module, HotStart + 0x2a, false).has_value());
-        EXPECT_FALSE(map.GetILOffset(Function, Module, ColdStart, false).has_value());
+        EXPECT_FALSE(map.GetILOffset(Function, Module, HotStart + 0x2a, false, ModuleUnloads::Snapshot(Unloads)).has_value());
+        EXPECT_FALSE(map.GetILOffset(Function, Module, ColdStart, false, ModuleUnloads::Snapshot(Unloads)).has_value());
     }
 }
 
@@ -293,8 +294,8 @@ TEST(NativeToILMapTest, GetILOffset_ReturnAddressLooksUpTheCallInstruction)
     NativeToILMap map(&profiler);
 
     // A call ending at native 0x2f returns to 0x30, the first byte of the next statement.
-    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x30, true), 0x02u);
-    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x30, false), 0x08u);
+    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x30, true, ModuleUnloads::Snapshot(Unloads)), 0x02u);
+    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x30, false, ModuleUnloads::Snapshot(Unloads)), 0x08u);
 }
 
 TEST(NativeToILMapTest, GetILOffset_QueriesTheRuntimeOncePerFunction)
@@ -305,7 +306,7 @@ TEST(NativeToILMapTest, GetILOffset_QueriesTheRuntimeOncePerFunction)
 
     for (int i = 0; i < 100; ++i)
     {
-        EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x10, false), 0x02u);
+        EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x10, false, ModuleUnloads::Snapshot(Unloads)), 0x02u);
     }
 }
 
@@ -315,10 +316,10 @@ TEST(NativeToILMapTest, GetILOffset_IpOutsideKnownVersionsIsNotReloadedOnEverySa
     ExpectInfo9Runtime(profiler, 2); // the second one looks for a new code version
     NativeToILMap map(&profiler);
 
-    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x10, false), 0x02u);
+    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x10, false, ModuleUnloads::Snapshot(Unloads)), 0x02u);
     for (int i = 0; i < 100; ++i)
     {
-        EXPECT_FALSE(map.GetILOffset(Function, Module, 0x9000, false).has_value());
+        EXPECT_FALSE(map.GetILOffset(Function, Module, 0x9000, false, ModuleUnloads::Snapshot(Unloads)).has_value());
     }
 }
 
@@ -329,7 +330,7 @@ TEST(NativeToILMapTest, RemoveModule_DropsItsMapsAndFreesMemory)
     NativeToILMap map(&profiler);
 
     auto emptySize = map.GetMemorySize();
-    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x10, false), 0x02u);
+    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x10, false, ModuleUnloads::Snapshot(Unloads)), 0x02u);
     auto filledSize = map.GetMemorySize();
     EXPECT_GT(filledSize, emptySize);
 
@@ -340,7 +341,7 @@ TEST(NativeToILMapTest, RemoveModule_DropsItsMapsAndFreesMemory)
     EXPECT_LT(map.GetMemorySize(), filledSize);
 
     // reloaded from the runtime after the module was removed
-    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x10, false), 0x02u);
+    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x10, false, ModuleUnloads::Snapshot(Unloads)), 0x02u);
 }
 
 TEST(NativeToILMapTest, GetILOffset_StaysUnderTheMemoryCap)
@@ -348,7 +349,7 @@ TEST(NativeToILMapTest, GetILOffset_StaysUnderTheMemoryCap)
     MockProfilerInfo profiler;
     ExpectInfo9Runtime(profiler, 1);
     NativeToILMap uncapped(&profiler);
-    EXPECT_EQ(uncapped.GetILOffset(Function, Module, HotStart + 0x10, false), 0x02u);
+    EXPECT_EQ(uncapped.GetILOffset(Function, Module, HotStart + 0x10, false, ModuleUnloads::Snapshot(Unloads)), 0x02u);
     auto oneFunction = uncapped.GetMemorySize() - sizeof(NativeToILMap);
 
     MockProfilerInfo capped;
@@ -372,7 +373,7 @@ TEST(NativeToILMapTest, GetILOffset_StaysUnderTheMemoryCap)
     NativeToILMap map(&capped, oneFunction * 3);
     for (FunctionID function = 1; function <= 20; ++function)
     {
-        EXPECT_EQ(map.GetILOffset(function, Module, HotStart + 0x10, false), 0x02u);
+        EXPECT_EQ(map.GetILOffset(function, Module, HotStart + 0x10, false, ModuleUnloads::Snapshot(Unloads)), 0x02u);
         EXPECT_LE(map.GetMemorySize() - sizeof(NativeToILMap), oneFunction * 3 + 64 * sizeof(void*));
     }
 }
@@ -399,15 +400,15 @@ TEST(NativeToILMapTest, GetILOffset_WithoutInfo9UsesTheCurrentCodeVersion)
         });
 
     NativeToILMap map(&profiler);
-    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x30, false), 0x08u);
-    EXPECT_EQ(map.GetILOffset(Function, Module, ColdStart + 0x08, false), 0x10u);
+    EXPECT_EQ(map.GetILOffset(Function, Module, HotStart + 0x30, false, ModuleUnloads::Snapshot(Unloads)), 0x08u);
+    EXPECT_EQ(map.GetILOffset(Function, Module, ColdStart + 0x08, false, ModuleUnloads::Snapshot(Unloads)), 0x10u);
 }
 
 TEST(NativeToILMapTest, GetILOffset_WithoutProfilerInfoHasNoILOffset)
 {
     NativeToILMap map(nullptr);
 
-    EXPECT_FALSE(map.GetILOffset(Function, Module, HotStart, false).has_value());
+    EXPECT_FALSE(map.GetILOffset(Function, Module, HotStart, false, ModuleUnloads::Snapshot(Unloads)).has_value());
 }
 
 TEST(NativeToILMapTest, GetILOffset_RepeatedScansAboveTheCapKeepTheCachedFunctions)
@@ -453,13 +454,13 @@ TEST_P(NativeToILMapReJitTest, GetILOffset_AlternatingSamplesFromOriginalAndReco
     runtime.Versions[0x5000] = {Function, 1, 70};
     NativeToILMap map(&runtime);
 
-    EXPECT_EQ(map.GetILOffset(Function, Module, 0x5010, false), 70u);
-    EXPECT_EQ(map.GetILOffset(Function, Module, 0x1010, false), 10u);
+    EXPECT_EQ(map.GetILOffset(Function, Module, 0x5010, false, ModuleUnloads::Snapshot(Unloads)), 70u);
+    EXPECT_EQ(map.GetILOffset(Function, Module, 0x1010, false, ModuleUnloads::Snapshot(Unloads)), 10u);
     const auto calls = runtime.Calls;
     for (int i = 0; i < 10; ++i)
     {
-        EXPECT_EQ(map.GetILOffset(Function, Module, 0x5010, false), 70u);
-        EXPECT_EQ(map.GetILOffset(Function, Module, 0x1010, false), 10u);
+        EXPECT_EQ(map.GetILOffset(Function, Module, 0x5010, false, ModuleUnloads::Snapshot(Unloads)), 70u);
+        EXPECT_EQ(map.GetILOffset(Function, Module, 0x1010, false, ModuleUnloads::Snapshot(Unloads)), 10u);
     }
     EXPECT_EQ(runtime.Calls, calls);
 }
@@ -475,10 +476,42 @@ TEST(NativeToILMapTest, GetILOffset_ModuleUnloadedDuringTheLookupIsNotCached)
     // The module goes away while its map is read, then its IDs and addresses are reused.
     runtime.OnMapRead = [&] {
         runtime.OnMapRead = nullptr;
+        Unloads.Add(Module);
         map.RemoveModule(Module);
         runtime.Versions[0x1000] = {Function, 0, 40};
     };
 
-    EXPECT_FALSE(map.GetILOffset(Function, Module, 0x1010, false).has_value());
-    EXPECT_EQ(map.GetILOffset(Function, Module, 0x1010, false), 40u);
+    EXPECT_FALSE(map.GetILOffset(Function, Module, 0x1010, false, ModuleUnloads::Snapshot(Unloads)).has_value());
+    EXPECT_EQ(map.GetILOffset(Function, Module, 0x1010, false, ModuleUnloads::Snapshot(Unloads)), 40u);
+}
+
+TEST(NativeToILMapTest, GetILOffset_ModuleUnloadedBeforeTheMapIsReadIsNotCached)
+{
+    FakeRuntime runtime(true);
+    runtime.Versions[0x1000] = {Function, 0, 10};
+    NativeToILMap map(&runtime);
+
+    const ModuleUnloads::Snapshot snapshot(Unloads);
+    Unloads.Add(Module);
+    map.RemoveModule(Module);
+    EXPECT_FALSE(map.GetILOffset(Function, Module, 0x1010, false, snapshot).has_value());
+
+    runtime.Versions[0x1000] = {Function, 0, 40};
+    EXPECT_EQ(map.GetILOffset(Function, Module, 0x1010, false, ModuleUnloads::Snapshot(Unloads)), 40u);
+}
+
+TEST(NativeToILMapTest, GetILOffset_AnotherModuleUnloadedDuringTheLookupChangesNothing)
+{
+    FakeRuntime runtime(true);
+    runtime.Versions[0x1000] = {Function, 0, 10};
+    NativeToILMap map(&runtime);
+    runtime.OnMapRead = [&] {
+        Unloads.Add(OtherModule);
+        map.RemoveModule(OtherModule);
+    };
+
+    EXPECT_EQ(map.GetILOffset(Function, Module, 0x1010, false, ModuleUnloads::Snapshot(Unloads)), 10u);
+    const auto calls = runtime.Calls;
+    EXPECT_EQ(map.GetILOffset(Function, Module, 0x1010, false, ModuleUnloads::Snapshot(Unloads)), 10u);
+    EXPECT_EQ(runtime.Calls, calls);
 }

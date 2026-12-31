@@ -93,7 +93,7 @@ public:
 public:
     DebugInfoStore(ICorProfilerInfo4* profilerInfo, IConfiguration* configuration) noexcept;
 
-    SymbolDebugInfo Get(ModuleID moduleId, mdMethodDef methodDef) override;
+    SymbolDebugInfo Get(ModuleID moduleId, mdMethodDef methodDef, const ModuleUnloads::Snapshot& unloads) override;
     std::uint32_t GetLine(ModuleID moduleId, mdMethodDef methodDef, std::uint32_t ilOffset) override;
     void RemoveModule(ModuleID moduleId) override;
 
@@ -185,7 +185,6 @@ private:
     // - windows PDB: we need to use the RVA to find the correct method
     // So, the per module debug info needs to store either one or the other
     std::unordered_map<ModuleID, ModuleDebugInfo> _modulesInfo;
-    std::uint64_t _unloadCount = 0;
 
     // Samples keep views on the file names after their module is unloaded, so these are never freed.
     std::unordered_set<std::string> _fileNames;

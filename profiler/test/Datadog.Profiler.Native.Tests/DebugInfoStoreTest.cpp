@@ -422,6 +422,17 @@ protected:
         fs::remove_all(_directory, ec);
     }
 
+    SymbolDebugInfo Get(ModuleID moduleId, mdMethodDef methodDef)
+    {
+        return _store->Get(moduleId, methodDef, ModuleUnloads::Snapshot(_unloads));
+    }
+
+    void RemoveModule(ModuleID moduleId)
+    {
+        _unloads.Add(moduleId);
+        _store->RemoveModule(moduleId);
+    }
+
     std::string ModulePath() const
     {
         return (_directory / "Lines.dll").string();
@@ -439,12 +450,13 @@ private:
     MockConfiguration& _mockConfiguration = std::get<1>(_configurations);
 
 protected:
+    ModuleUnloads _unloads;
     std::unique_ptr<DebugInfoStore> _store;
 };
 
 TEST_F(DebugInfoStoreSamplePdbTest, GetLine_CodeFromAnotherDocumentHasNoLine)
 {
-    EXPECT_EQ(_store->Get(Module, Mapped).File, "/src/Lines.cs");
+    EXPECT_EQ(Get(Module, Mapped).File, "/src/Lines.cs");
 
     EXPECT_EQ(_store->GetLine(Module, Mapped, 0x01), 6u);
     EXPECT_EQ(_store->GetLine(Module, Mapped, 0x03), 0u); // Mapped.cs:800
@@ -454,10 +466,10 @@ TEST_F(DebugInfoStoreSamplePdbTest, GetLine_CodeFromAnotherDocumentHasNoLine)
 
 TEST_F(DebugInfoStoreSamplePdbTest, Get_CollectibleModuleHasNoLines)
 {
-    EXPECT_TRUE(_store->Get(Module, Mapped).HasLines);
+    EXPECT_TRUE(Get(Module, Mapped).HasLines);
 
     Flags |= COR_PRF_MODULE_COLLECTIBLE;
-    const auto symbol = _store->Get(OtherModule, Mapped);
+    const auto symbol = Get(OtherModule, Mapped);
     EXPECT_EQ(symbol.File, "/src/Lines.cs");
     EXPECT_EQ(symbol.StartLine, 5u);
     EXPECT_FALSE(symbol.HasLines);
@@ -465,31 +477,31 @@ TEST_F(DebugInfoStoreSamplePdbTest, Get_CollectibleModuleHasNoLines)
 
 TEST_F(DebugInfoStoreSamplePdbTest, RemoveModule_FreesTheModuleButNotTheFileNamesInUse)
 {
-    _store->Get(OtherModule, Mapped);
+    Get(OtherModule, Mapped);
     const auto sizeBefore = _store->GetMemorySize();
 
-    const auto file = _store->Get(Module, Mapped).File;
+    const auto file = Get(Module, Mapped).File;
     EXPECT_EQ(_store->GetLine(Module, Mapped, 0x01), 6u);
     EXPECT_GT(_store->GetMemorySize(), sizeBefore);
 
-    _store->RemoveModule(Module);
+    RemoveModule(Module);
     EXPECT_EQ(_store->GetMemorySize(), sizeBefore);
     EXPECT_EQ(_store->GetLine(Module, Mapped, 0x01), 0u);
     EXPECT_EQ(_store->GetLine(OtherModule, Mapped, 0x01), 6u);
 
-    _store->RemoveModule(OtherModule);
+    RemoveModule(OtherModule);
     EXPECT_EQ(file, "/src/Lines.cs");
     // the same string is used again when the module comes back
-    EXPECT_EQ(_store->Get(Module, Plain).File.data(), file.data());
+    EXPECT_EQ(Get(Module, Plain).File.data(), file.data());
     EXPECT_EQ(_store->GetLine(Module, Mapped, 0x01), 6u);
 }
 
 TEST_F(DebugInfoStoreSamplePdbTest, GetMemorySize_CountsTheSequencePoints)
 {
     // The first module also grows the containers.
-    _store->Get(OtherModule, Mapped);
+    Get(OtherModule, Mapped);
     const auto sizeBefore = _store->GetMemorySize();
-    _store->Get(Module, Mapped);
+    Get(Module, Mapped);
 
     ModuleDebugInfo info;
     info.ModulePath = fs::path(shared::ToWSTRING(ModulePath()).c_str()).string();
@@ -508,31 +520,50 @@ TEST_F(DebugInfoStoreSamplePdbTest, Get_ModuleUnloadedDuringTheParsingIsNotCache
 {
     OnParsing = [this](ModuleID moduleId) {
         OnParsing = nullptr;
-        _store->RemoveModule(moduleId);
+        RemoveModule(moduleId);
     };
 
-    EXPECT_EQ(_store->Get(Module, Mapped).File, "/src/Lines.cs");
+    EXPECT_EQ(Get(Module, Mapped).File, "/src/Lines.cs");
     EXPECT_EQ(_store->GetLine(Module, Mapped, 0x01), 0u);
 
-    _store->Get(Module, Mapped);
+    Get(Module, Mapped);
     EXPECT_EQ(ParsingCount, 2);
+    EXPECT_EQ(_store->GetLine(Module, Mapped, 0x01), 6u);
+}
+
+TEST_F(DebugInfoStoreSamplePdbTest, Get_ModuleUnloadedBeforeTheParsingIsNotCached)
+{
+    const ModuleUnloads::Snapshot snapshot(_unloads);
+    RemoveModule(Module);
+
+    EXPECT_EQ(_store->Get(Module, Mapped, snapshot).File, "/src/Lines.cs");
+    EXPECT_EQ(_store->GetLine(Module, Mapped, 0x01), 0u);
+}
+
+TEST_F(DebugInfoStoreSamplePdbTest, Get_AnotherModuleUnloadedDuringTheParsingChangesNothing)
+{
+    OnParsing = [this](ModuleID) { RemoveModule(OtherModule); };
+
+    Get(Module, Mapped);
+    Get(Module, Mapped);
+    EXPECT_EQ(ParsingCount, 1);
     EXPECT_EQ(_store->GetLine(Module, Mapped, 0x01), 6u);
 }
 
 TEST_F(DebugInfoStoreSamplePdbTest, ReadersDoNotWaitForTheParsingOfAnotherModule)
 {
-    _store->Get(OtherModule, Mapped);
+    Get(OtherModule, Mapped);
 
     std::future<std::pair<std::uint32_t, std::uint32_t>> reader;
     auto status = std::future_status::timeout;
     OnParsing = [&](ModuleID) {
         reader = std::async(std::launch::async, [this] {
-            return std::make_pair(_store->GetLine(OtherModule, Mapped, 0x01), _store->Get(OtherModule, Plain).StartLine);
+            return std::make_pair(_store->GetLine(OtherModule, Mapped, 0x01), Get(OtherModule, Plain).StartLine);
         });
         // The timeout only bounds a failure: the parsing goes on once the reader is done.
         status = reader.wait_for(std::chrono::seconds(10));
     };
-    _store->Get(Module, Mapped);
+    Get(Module, Mapped);
 
     EXPECT_EQ(status, std::future_status::ready);
     EXPECT_EQ(reader.get(), std::make_pair(6u, 15u));

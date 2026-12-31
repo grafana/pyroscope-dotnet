@@ -3,6 +3,8 @@
 #include "cor.h"
 #include "corprof.h"
 
+#include "ModuleUnloads.h"
+
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -39,7 +41,7 @@ public:
 
     // isReturnAddress: non-leaf frames hold a return address, which points after the call,
     // so the lookup uses ip - 1 to stay inside the calling statement.
-    std::optional<std::uint32_t> GetILOffset(FunctionID functionId, ModuleID moduleId, std::uintptr_t ip, bool isReturnAddress);
+    std::optional<std::uint32_t> GetILOffset(FunctionID functionId, ModuleID moduleId, std::uintptr_t ip, bool isReturnAddress, const ModuleUnloads::Snapshot& unloads);
 
     void RemoveModule(ModuleID moduleId);
 
@@ -95,6 +97,5 @@ private:
     mutable std::mutex _lock;
     std::unordered_map<FunctionID, FunctionMaps> _functions;
     std::deque<FunctionID> _evictionOrder;
-    std::uint64_t _unloadCount = 0;
     std::size_t _bytes = 0;
 };
