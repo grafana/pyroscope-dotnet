@@ -30,6 +30,8 @@ protected:
 
 private:
     ICorProfilerInfo4* const _pCorProfilerInfo;
+    bool const _isDebugInfoEnabled;
+    bool _addNativeFrameOnTop = false;
 
 private:
     friend HRESULT STDMETHODCALLTYPE StackSnapshotCallbackHandlerImpl(FunctionID funcId, UINT_PTR ip, COR_PRF_FRAME_INFO frameInfo, ULONG32 contextSize, BYTE context[], void* clientData);
