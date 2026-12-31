@@ -30,3 +30,14 @@ TEST(CorProfilerCallbackTest, NotificationLoadingWithoutManagedCodeCache)
     EXPECT_EQ(TRUE, notificationOnly);
 #endif
 }
+
+TEST(CorProfilerCallbackTest, DebugInfoRequestsModuleEvents)
+{
+    // Module events are only requested by debug info here: every other mocked feature is off.
+    testing::NiceMock<MockConfiguration> configuration;
+    ON_CALL(configuration, IsDebugInfoEnabled()).WillByDefault(testing::Return(false));
+    EXPECT_EQ(0u, CorProfilerCallback::GetEventMask(configuration) & COR_PRF_MONITOR_MODULE_LOADS);
+
+    ON_CALL(configuration, IsDebugInfoEnabled()).WillByDefault(testing::Return(true));
+    EXPECT_NE(0u, CorProfilerCallback::GetEventMask(configuration) & COR_PRF_MONITOR_MODULE_LOADS);
+}

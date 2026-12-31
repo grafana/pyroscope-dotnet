@@ -4,11 +4,14 @@
 #include "gtest/gtest.h"
 #include "gmock/gmock.h"
 
+#include "CoreLibMockProfilerInfo.h"
 #include "FrameStore.h"
 #include "ManagedCodeCache.h"
 #include "MetricsRegistry.h"
+#include "MockMetaDataImport.h"
 #include "MockProfilerInfo.h"
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -385,3 +388,222 @@ TEST(FrameStoreNativeIpTest, GetFrame_WithCache_CachedPathNullopt_ReturnsResolve
     cache.reset();
 }
 #endif
+
+// ============================================================================
+// Module unload: IDs and addresses can be reused by the next module.
+// ============================================================================
+namespace {
+
+// Runtime with a single method, which can be replaced by one of another module.
+class SingleMethodProfilerInfo : public testing::NiceMock<CoreLibMockProfilerInfo>
+{
+public:
+    HRESULT STDMETHODCALLTYPE GetFunctionInfo2(
+        FunctionID, COR_PRF_FRAME_INFO, ClassID* pClassId, ModuleID* pModuleId, mdToken* pToken,
+        ULONG32, ULONG32* pcTypeArgs, ClassID[]) override
+    {
+        ++FunctionInfoCount;
+        *pClassId = 0xC1;
+        *pModuleId = 0xA1;
+        *pToken = 0x06000001;
+        *pcTypeArgs = 0;
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetModuleMetaData(ModuleID, DWORD, REFIID, IUnknown** ppOut) override
+    {
+        *ppOut = Metadata;
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetClassIDInfo2(
+        ClassID classId, ModuleID* pModuleId, mdTypeDef*, ClassID*,
+        ULONG32 size, ULONG32* pcTypeArgs, ClassID typeArgs[]) override
+    {
+        if (pModuleId != nullptr)
+        {
+            *pModuleId = classId == 0xC2 ? 0xA2 : 0xA1;
+        }
+        if (pcTypeArgs != nullptr)
+        {
+            *pcTypeArgs = classId == 0xC1 && IsGeneric ? 1 : 0;
+        }
+        if (size != 0)
+        {
+            typeArgs[0] = 0xC2;
+        }
+        return S_OK;
+    }
+
+    MockMetaDataImport* Metadata = nullptr;
+    bool IsGeneric = false;
+    int FunctionInfoCount = 0;
+};
+
+class FakeDebugInfoStore : public IDebugInfoStore
+{
+public:
+    SymbolDebugInfo Get(ModuleID, mdMethodDef) override
+    {
+        if (OnGet)
+        {
+            OnGet();
+        }
+        return {"/src/Plugin.cs", 7, HasLines};
+    }
+
+    std::uint32_t GetLine(ModuleID, mdMethodDef, std::uint32_t) override
+    {
+        return 9;
+    }
+
+    void RemoveModule(ModuleID moduleId) override
+    {
+        RemovedModules.push_back(moduleId);
+    }
+
+    size_t GetMemorySize() const override { return 0; }
+    void LogMemoryBreakdown() const override {}
+
+    std::function<void()> OnGet;
+    bool HasLines = true;
+    std::vector<ModuleID> RemovedModules;
+};
+
+} // namespace
+
+class FrameStoreUnloadTest : public ::testing::Test
+{
+protected:
+    static constexpr ModuleID Module = 0xA1;
+    static constexpr FunctionID Function = 0xF1;
+    static constexpr uintptr_t Ip = 0x10010;
+
+    void SetUp() override
+    {
+        profiler.AddModule(Module, WStr("Plugin"));
+        profiler.Metadata = &first;
+        ON_CALL(profiler, GetFunctionFromIP).WillByDefault([](LPCBYTE, FunctionID* pFunctionId) {
+            *pFunctionId = Function;
+            return S_OK;
+        });
+        ON_CALL(profiler, GetFunctionFromIP2).WillByDefault([](LPCBYTE, FunctionID* pFunctionId, ReJITID* pReJitId) {
+            *pFunctionId = Function;
+            *pReJitId = 0;
+            return S_OK;
+        });
+        auto oneBlock = [](ULONG32* pCount, COR_PRF_CODE_INFO* pItems) {
+            *pCount = 1;
+            if (pItems != nullptr)
+            {
+                pItems[0] = {0x10000, 0x40};
+            }
+            return S_OK;
+        };
+        ON_CALL(profiler, GetCodeInfo2).WillByDefault([oneBlock](FunctionID, ULONG32, ULONG32* pCount, COR_PRF_CODE_INFO* pItems) {
+            return oneBlock(pCount, pItems);
+        });
+        ON_CALL(profiler, GetCodeInfo3).WillByDefault([oneBlock](FunctionID, ReJITID, ULONG32, ULONG32* pCount, COR_PRF_CODE_INFO* pItems) {
+            return oneBlock(pCount, pItems);
+        });
+        ON_CALL(profiler, GetILToNativeMapping2).WillByDefault([](FunctionID, ReJITID, ULONG32, ULONG32* pCount, COR_DEBUG_IL_TO_NATIVE_MAP* pItems) {
+            *pCount = 1;
+            if (pItems != nullptr)
+            {
+                pItems[0] = {0, 0, 0};
+            }
+            return S_OK;
+        });
+    }
+
+    MockMetaDataImport first{WStr("Plugins.First"), WStr("Run")};
+    MockMetaDataImport second{WStr("Plugins.Second"), WStr("Run")};
+    SingleMethodProfilerInfo profiler;
+    FakeDebugInfoStore debugInfoStore;
+};
+
+TEST_F(FrameStoreUnloadTest, RemoveModule_ReusedFunctionIdIsResolvedAgainAndOldViewsStayValid)
+{
+    FrameStore frameStore(&profiler, nullptr, &debugInfoStore, nullptr);
+    auto [_, oldFrame] = frameStore.GetFrame(Ip);
+    EXPECT_EQ(oldFrame.Frame, "Plugins!First.Run");
+    EXPECT_EQ(oldFrame.Line, 9u);
+
+    frameStore.RemoveModule(Module);
+    EXPECT_THAT(debugInfoStore.RemovedModules, ElementsAre(Module));
+    profiler.Metadata = &second;
+
+    EXPECT_EQ(frameStore.GetFrame(Ip).second.Frame, "Plugins!Second.Run");
+    EXPECT_EQ(oldFrame.Frame, "Plugins!First.Run");
+    EXPECT_EQ(oldFrame.ModuleName, "Plugin");
+}
+
+TEST_F(FrameStoreUnloadTest, RemoveModule_OtherModulesStayCached)
+{
+    FrameStore frameStore(&profiler, nullptr, &debugInfoStore, nullptr);
+    frameStore.GetFrame(Ip);
+
+    frameStore.RemoveModule(Module + 1);
+    frameStore.GetFrame(Ip);
+
+    EXPECT_EQ(profiler.FunctionInfoCount, 1);
+}
+
+TEST_F(FrameStoreUnloadTest, GetFrame_ModuleUnloadedDuringTheLookupIsNotCached)
+{
+    FrameStore frameStore(&profiler, nullptr, &debugInfoStore, nullptr);
+    debugInfoStore.OnGet = [&] {
+        debugInfoStore.OnGet = nullptr;
+        frameStore.RemoveModule(Module);
+        profiler.Metadata = &second;
+    };
+
+    auto [_, oldFrame] = frameStore.GetFrame(Ip);
+    EXPECT_EQ(oldFrame.Line, 0u);
+    // dropped again at the end of the lookup, in case it was filled after the unload
+    EXPECT_THAT(debugInfoStore.RemovedModules, ElementsAre(Module, Module));
+
+    EXPECT_EQ(frameStore.GetFrame(Ip).second.Frame, "Plugins!Second.Run");
+    EXPECT_EQ(oldFrame.Frame, "Plugins!First.Run");
+}
+
+TEST_F(FrameStoreUnloadTest, GetFrame_WithCache_RuntimeIsNotAskedAboutAnUnloadedFunction)
+{
+    MetricsRegistry metricsRegistry;
+    ManagedCodeCache cache(&profiler, metricsRegistry);
+    ASSERT_TRUE(cache.Initialize());
+    cache.AddFunction(Function, /*isDynamic*/ false, /*reJitId*/ 0);
+    FrameStore frameStore(&profiler, nullptr, &debugInfoStore, &cache);
+    EXPECT_TRUE(frameStore.GetFrame(Ip).first);
+
+    frameStore.RemoveModule(Module);
+    // The code cache still knows the function but its code is gone.
+    ASSERT_EQ(cache.GetFunctionInfo(Ip)->FunctionId, Function);
+    ON_CALL(profiler, GetFunctionFromIP).WillByDefault(Return(E_FAIL));
+
+    EXPECT_FALSE(frameStore.GetFrame(Ip).first);
+    EXPECT_EQ(profiler.FunctionInfoCount, 1);
+}
+
+TEST_F(FrameStoreUnloadTest, GetFrame_RuntimeIsNotAskedForTheLinesOfCollectibleCode)
+{
+    ON_CALL(profiler, GetModuleInfo2).WillByDefault([&](ModuleID moduleId, LPCBYTE*, ULONG, ULONG*, WCHAR*, AssemblyID*, DWORD* pFlags) {
+        *pFlags = moduleId == Module ? COR_PRF_MODULE_DISK : COR_PRF_MODULE_COLLECTIBLE;
+        return S_OK;
+    });
+    EXPECT_CALL(profiler, GetCodeInfo3).Times(0);
+    EXPECT_CALL(profiler, GetILToNativeMapping2).Times(0);
+
+    // Like DebugInfoStore for a collectible module
+    debugInfoStore.HasLines = false;
+    EXPECT_EQ(FrameStore(&profiler, nullptr, &debugInfoStore, nullptr).GetFrame(Ip).second.Line, 0u);
+
+    // Generic type of a regular module, with a type argument from a collectible one
+    debugInfoStore.HasLines = true;
+    profiler.IsGeneric = true;
+    FrameStore frameStore(&profiler, nullptr, &debugInfoStore, nullptr);
+    auto frame = frameStore.GetFrame(Ip).second;
+    EXPECT_EQ(frame.Filename, "/src/Plugin.cs");
+    EXPECT_EQ(frame.StartLine, 7u);
+    EXPECT_EQ(frame.Line, 0u);
+}

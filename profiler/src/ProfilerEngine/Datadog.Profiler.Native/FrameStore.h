@@ -100,7 +100,14 @@ private:
         ModuleID Module = 0;
         mdMethodDef Method = mdMethodDefNil;
     };
-    ManagedFrame GetManagedFrame(FunctionID functionId);
+    struct FrameInfo;
+    // unloadCount is the value of _unloadCount before functionId was resolved.
+    ManagedFrame GetManagedFrame(FunctionID functionId, std::uint64_t unloadCount);
+    ManagedFrame StoreMethod(FunctionID functionId, FrameInfo method, std::uint64_t unloadCount);
+    bool IsMethodCached(FunctionID functionId);
+    bool IsCollectibleModule(ModuleID moduleId);
+    bool IsCollectibleClass(ClassID classId);
+    void RemoveSourceInfo(ModuleID moduleId);
     std::pair <std::string_view, std::string_view> GetNativeFrame(uintptr_t instructionPointer);
 
 public:   // global helpers
@@ -196,6 +203,11 @@ private:
 
     // frame relate caches functions
     std::unordered_map<FunctionID, FrameInfo> _methods;
+
+    // Methods of unloaded modules: samples can still hold views on their names.
+    std::vector<std::unordered_map<FunctionID, FrameInfo>::node_type> _unloadedMethods;
+    std::atomic<std::uint64_t> _unloadCount = 0;
+
     mutable std::mutex _typesLock;
     std::unordered_map<ClassID, TypeDesc> _types;
     std::unordered_map<std::string, std::string> _framePerNativeModule;

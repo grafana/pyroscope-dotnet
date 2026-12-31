@@ -3,6 +3,8 @@
 
 #include "FrameStore.h"
 
+#include <algorithm>
+
 #include "COMHelpers.h"
 #include "DebugInfoStore.h"
 #include "IConfiguration.h"
@@ -75,7 +77,69 @@ std::pair<bool, FrameInfoView> FrameStore::GetFrame(uintptr_t instructionPointer
 
 void FrameStore::RemoveModule(ModuleID moduleId)
 {
+    {
+        std::lock_guard<std::mutex> lock(_methodsLock);
+        ++_unloadCount;
+        for (auto it = _methods.begin(); it != _methods.end();)
+        {
+            auto current = it++;
+            if (current->second.Module == moduleId)
+            {
+                _unloadedMethods.push_back(_methods.extract(current));
+            }
+        }
+    }
+    RemoveSourceInfo(moduleId);
+}
+
+void FrameStore::RemoveSourceInfo(ModuleID moduleId)
+{
     _nativeToILMap.RemoveModule(moduleId);
+    if (_pDebugInfoStore != nullptr)
+    {
+        _pDebugInfoStore->RemoveModule(moduleId);
+    }
+}
+
+bool FrameStore::IsMethodCached(FunctionID functionId)
+{
+    std::lock_guard<std::mutex> lock(_methodsLock);
+    return _methods.find(functionId) != _methods.end();
+}
+
+bool FrameStore::IsCollectibleModule(ModuleID moduleId)
+{
+    ULONG nameCharCount = 0;
+    DWORD flags = 0;
+    auto hr = _pCorProfilerInfo->GetModuleInfo2(moduleId, nullptr, 0, &nameCharCount, nullptr, nullptr, &flags);
+    return FAILED(hr) || (flags & COR_PRF_MODULE_COLLECTIBLE) != 0;
+}
+
+bool FrameStore::IsCollectibleClass(ClassID classId)
+{
+    CorElementType elementType;
+    ClassID elementClassId = 0;
+    while (classId != 0 && _pCorProfilerInfo->IsArrayClass(classId, &elementType, &elementClassId, nullptr) == S_OK)
+    {
+        classId = elementClassId;
+    }
+    if (classId == 0)
+    {
+        return false;
+    }
+
+    ModuleID moduleId = 0;
+    ULONG32 count = 0;
+    if (FAILED(_pCorProfilerInfo->GetClassIDInfo2(classId, &moduleId, nullptr, nullptr, 0, &count, nullptr)) || IsCollectibleModule(moduleId))
+    {
+        return true;
+    }
+    std::vector<ClassID> arguments(count);
+    if (count != 0 && FAILED(_pCorProfilerInfo->GetClassIDInfo2(classId, nullptr, nullptr, nullptr, count, &count, arguments.data())))
+    {
+        return true;
+    }
+    return std::any_of(arguments.begin(), arguments.end(), [this](ClassID id) { return IsCollectibleClass(id); });
 }
 
 std::pair<bool, FrameInfoView> FrameStore::GetFrame(uintptr_t instructionPointer, bool isReturnAddress)
@@ -118,6 +182,7 @@ std::pair<bool, FrameInfoView> FrameStore::GetFrame(uintptr_t instructionPointer
         }
     }
 
+    const auto unloadCount = _unloadCount.load();
     HRESULT hr;
     std::optional<FunctionID> functionId;
     if (_pManagedCodeCache == nullptr)
@@ -169,19 +234,38 @@ std::pair<bool, FrameInfoView> FrameStore::GetFrame(uintptr_t instructionPointer
         }
 
         functionId = functionInfo->FunctionId;
+
+        // The code cache keeps the ranges of unloaded modules. The runtime must not be asked
+        // about their FunctionIDs, so check that the code is still there.
+        if (unloadCount != 0 && !IsMethodCached(functionId.value()))
+        {
+            auto result = GetFunctionFromIP(instructionPointer);
+            if (!result.has_value() || FAILED(result->first))
+            {
+                return {false, {NotResolvedModuleName, NotResolvedFrame, "", 0}};
+            }
+            functionId = result->second;
+        }
     }
 
-    auto managedFrame = GetManagedFrame(functionId.value());
+    auto managedFrame = GetManagedFrame(functionId.value(), unloadCount);
     auto frame = managedFrame.View;
 
-    // Only methods found in a pdb can have a line, so this costs nothing when debug info is off.
-    if (!frame.Filename.empty() && managedFrame.Method != mdMethodDefNil && _pDebugInfoStore != nullptr)
+    // Only methods with lines in a pdb have a token, so this costs nothing when debug info is off.
+    if (managedFrame.Method != mdMethodDefNil && _pDebugInfoStore != nullptr)
     {
         auto ilOffset = _nativeToILMap.GetILOffset(functionId.value(), managedFrame.Module, instructionPointer, isReturnAddress);
         if (ilOffset.has_value())
         {
             frame.Line = _pDebugInfoStore->GetLine(managedFrame.Module, managedFrame.Method, ilOffset.value());
         }
+    }
+
+    // A module was unloaded during the lookup: drop what was cached from IDs that may be reused.
+    if (unloadCount != _unloadCount.load())
+    {
+        RemoveSourceInfo(managedFrame.Module);
+        frame.Line = 0;
     }
     return {true, frame};
 }
@@ -205,7 +289,7 @@ std::string FrameStore::FormatFrame(
     return builder.str();
 }
 
-FrameStore::ManagedFrame FrameStore::GetManagedFrame(FunctionID functionId)
+FrameStore::ManagedFrame FrameStore::GetManagedFrame(FunctionID functionId, std::uint64_t unloadCount)
 {
     {
         std::lock_guard<std::mutex> lock(_methodsLock);
@@ -262,15 +346,10 @@ FrameStore::ManagedFrame FrameStore::GetManagedFrame(FunctionID functionId)
             // It's safe to cache, because there is no reason that the next calls to
             // BuildTypeDesc will succeed.
 
-            std::lock_guard<std::mutex> lock(_methodsLock);
-            auto& value = _methods[functionId];
-            value = {UnknownManagedAssembly, FormatFrame("", UnknownManagedType, "", methodName, methodGenericParameters), "", 0};
-
-            // Incrementally track item size
-            size_t itemSize = value.ModuleName.capacity() + value.Frame.capacity();
-            _cachedItemsSize.fetch_add(itemSize, std::memory_order_relaxed);
-
-            return {value};
+            return StoreMethod(
+                functionId,
+                {UnknownManagedAssembly, FormatFrame("", UnknownManagedType, "", methodName, methodGenericParameters), "", 0, moduleId},
+                unloadCount);
         }
 
         pTypeDesc = &typeDesc;
@@ -281,19 +360,38 @@ FrameStore::ManagedFrame FrameStore::GetManagedFrame(FunctionID functionId)
 
     auto debugInfo = _pDebugInfoStore->Get(moduleId, mdTokenFunc);
 
+    // Code of a generic method is also collectible when one of the type arguments is.
+    if (!debugInfo.HasLines || IsCollectibleClass(classId) ||
+        std::any_of(genericParameters.get(), genericParameters.get() + genericParametersCount, [this](ClassID id) { return IsCollectibleClass(id); }))
     {
-        std::lock_guard<std::mutex> lock(_methodsLock);
+        mdTokenFunc = mdMethodDefNil;
+    }
 
-        // store it into the function cache and return an iterator to the stored elements
-        auto [it, _] = _methods.emplace(functionId, FrameInfo{pTypeDesc->Assembly, managedFrame, debugInfo.File, debugInfo.StartLine, moduleId, mdTokenFunc});
+    return StoreMethod(
+        functionId,
+        {pTypeDesc->Assembly, std::move(managedFrame), debugInfo.File, debugInfo.StartLine, moduleId, mdTokenFunc},
+        unloadCount);
+}
 
+FrameStore::ManagedFrame FrameStore::StoreMethod(FunctionID functionId, FrameInfo method, std::uint64_t unloadCount)
+{
+    std::lock_guard<std::mutex> lock(_methodsLock);
+
+    auto [it, inserted] = _methods.emplace(functionId, std::move(method));
+    if (inserted)
+    {
         // Incrementally track item size
         size_t itemSize = it->second.ModuleName.capacity() + it->second.Frame.capacity();
         _cachedItemsSize.fetch_add(itemSize, std::memory_order_relaxed);
-
-        // first is the key, second is the associated value
-        return {it->second, it->second.Module, it->second.Method};
     }
+
+    ManagedFrame result{it->second, it->second.Module, it->second.Method};
+    // A module was unloaded meanwhile: this FunctionID may already be reused.
+    if (inserted && unloadCount != _unloadCount.load())
+    {
+        _unloadedMethods.push_back(_methods.extract(it));
+    }
+    return result;
 }
 
 bool FrameStore::GetTypeName(ClassID classId, std::string& name)
@@ -1070,6 +1168,11 @@ FrameStore::MemoryStats FrameStore::ComputeMemoryStats() const
             stats.methodsCacheSize += frameInfo.Frame.capacity();
             // Filename is a string_view, no additional memory
         }
+        stats.methodsCacheSize += _unloadedMethods.capacity() * sizeof(_unloadedMethods[0]);
+        for (const auto& method : _unloadedMethods)
+        {
+            stats.methodsCacheSize += sizeof(FrameInfo) + method.mapped().ModuleName.capacity() + method.mapped().Frame.capacity();
+        }
     }
 
     // Calculate memory for _types cache
@@ -1123,6 +1226,7 @@ size_t FrameStore::GetMemorySize() const
     {
         std::lock_guard<std::mutex> lock(_methodsLock);
         totalSize += _methods.bucket_count() * (sizeof(FunctionID) + sizeof(FrameInfo) + sizeof(void*));
+        totalSize += _unloadedMethods.capacity() * sizeof(_unloadedMethods[0]) + _unloadedMethods.size() * sizeof(FrameInfo);
     }
 
     {
