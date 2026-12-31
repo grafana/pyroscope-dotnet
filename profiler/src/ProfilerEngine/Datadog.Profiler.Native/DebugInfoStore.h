@@ -9,6 +9,8 @@
 #include "shared/src/native-src/dd_filesystem.hpp"
 
 #include <mutex>
+#include <optional>
+#include <shared_mutex>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -32,7 +34,7 @@ enum class SymbolLoadingState
 struct SequencePointLine
 {
     std::uint32_t ILOffset;
-    std::uint32_t Line;
+    std::uint32_t Line; // 0 when the code comes from another document
 };
 
 struct ModuleDebugInfo
@@ -51,8 +53,9 @@ public:
     std::vector<SequencePointLine> LinePoints;
     std::vector<std::uint32_t> RidToFirstPoint;
 
-    SymbolLoadingState LoadingState;
+    SymbolLoadingState LoadingState = SymbolLoadingState::Unknown;
     bool ErrorLogged = false;
+    bool IsCollectible = false;
 
     // Calculate the total memory size of this debug info structure
     std::size_t GetMemorySize() const
@@ -92,9 +95,10 @@ public:
 
     SymbolDebugInfo Get(ModuleID moduleId, mdMethodDef methodDef) override;
     std::uint32_t GetLine(ModuleID moduleId, mdMethodDef methodDef, std::uint32_t ilOffset) override;
+    void RemoveModule(ModuleID moduleId) override;
 
-    // Appends the visible sequence points of one method: hidden points and points
-    // from another document than the method's initial one are skipped.
+    // Appends the visible sequence points of one method. A point from another document than
+    // the method's initial one gets line 0, because only the initial file is exported.
     static void AppendLinePoints(const std::vector<PPDB::SeqPoint>& points, std::size_t initialDocument, std::vector<SequencePointLine>& out);
 
     // Line of the last point at or before ilOffset; the first point's line for offsets before it.
@@ -111,8 +115,10 @@ private:
     const size_t DEFAULT_RESERVE_SIZE = 1024;
 
 private:
-    void ParseModuleDebugInfo(ModuleID moduleID);
-    fs::path GetModuleFilePath(ModuleID moduleId) const;
+    ModuleDebugInfo ParseModuleDebugInfo(ModuleID moduleID);
+    std::optional<SymbolDebugInfo> FindSymbol(ModuleID moduleId, mdMethodDef methodDef);
+    SymbolDebugInfo GetSymbol(ModuleDebugInfo& info, ModuleID moduleId, mdMethodDef methodDef);
+    fs::path GetModuleFilePath(ModuleID moduleId, bool& isCollectible) const;
 
     template <typename TInfo>
     SymbolDebugInfo GetFromRID(TInfo& info, ModuleID moduleId, RID rid)
@@ -160,10 +166,11 @@ private:
         size_t moduleCount;
         size_t modulesMapBuckets;
         size_t moduleInfosSize;
+        size_t fileNamesSize;
 
         size_t GetTotal() const
         {
-            return baseSize + modulesMapSize + moduleInfosSize;
+            return baseSize + modulesMapSize + moduleInfosSize + fileNamesSize;
         }
     };
 
@@ -178,10 +185,17 @@ private:
     // - windows PDB: we need to use the RVA to find the correct method
     // So, the per module debug info needs to store either one or the other
     std::unordered_map<ModuleID, ModuleDebugInfo> _modulesInfo;
+    std::uint64_t _unloadCount = 0;
+
+    // Samples keep views on the file names after their module is unloaded, so these are never freed.
+    std::unordered_set<std::string> _fileNames;
 
     ICorProfilerInfo4* _profilerInfo;
     bool _isEnabled;
 
 // mutable to allow locking in const methods (e.g., GetMemorySize, LogMemoryBreakdown)
-    mutable std::mutex _modulesMutex;
+    mutable std::shared_mutex _modulesMutex;
+
+    // Serializes the parsing of pdb files, which is done without holding _modulesMutex.
+    std::mutex _parsingMutex;
 };

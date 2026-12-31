@@ -18,6 +18,7 @@ struct SymbolDebugInfo
 public:
     std::string_view File;
     std::uint32_t StartLine = 0;
+    bool HasLines = false; // whether GetLine can find lines in this method
 };
 
 class IDebugInfoStore : public IMemoryFootprintProvider
@@ -30,5 +31,9 @@ public:
     virtual std::uint32_t GetLine(ModuleID moduleId, mdMethodDef methodDef, std::uint32_t ilOffset)
     {
         return 0;
+    }
+
+    virtual void RemoveModule(ModuleID moduleId)
+    {
     }
 };

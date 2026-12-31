@@ -41,43 +41,94 @@ SymbolDebugInfo DebugInfoStore::Get(ModuleID moduleId, mdMethodDef methodDef)
         return {NoFileFound, NoStartLine};
     }
 
-    std::unique_lock _l(_modulesMutex);
-
-    auto it = _modulesInfo.find(moduleId);
-    if (it == _modulesInfo.cend())
+    if (auto symbol = FindSymbol(moduleId, methodDef))
     {
-        ParseModuleDebugInfo(moduleId);
-        it = _modulesInfo.find(moduleId);
+        return *symbol;
     }
 
-    ModuleDebugInfo& info = it->second;
+    std::lock_guard parsingLock(_parsingMutex);
+    // another thread may have parsed the module in the meantime
+    if (auto symbol = FindSymbol(moduleId, methodDef))
+    {
+        return *symbol;
+    }
 
+    std::uint64_t unloadCount;
+    {
+        std::shared_lock lock(_modulesMutex);
+        unloadCount = _unloadCount;
+    }
+
+    auto info = ParseModuleDebugInfo(moduleId);
+
+    std::unique_lock lock(_modulesMutex);
+    // A module was unloaded meanwhile: this ModuleID may already be reused.
+    if (unloadCount != _unloadCount)
+    {
+        return GetSymbol(info, moduleId, methodDef);
+    }
+    auto& stored = _modulesInfo[moduleId];
+    stored = std::move(info);
+    _cachedItemsSize.fetch_add(stored.GetMemorySize(), std::memory_order_relaxed);
+    return GetSymbol(stored, moduleId, methodDef);
+}
+
+void DebugInfoStore::RemoveModule(ModuleID moduleId)
+{
+    std::unique_lock lock(_modulesMutex);
+    ++_unloadCount;
+    auto it = _modulesInfo.find(moduleId);
+    if (it != _modulesInfo.end())
+    {
+        _cachedItemsSize.fetch_sub(it->second.GetMemorySize(), std::memory_order_relaxed);
+        _modulesInfo.erase(it);
+    }
+}
+
+std::optional<SymbolDebugInfo> DebugInfoStore::FindSymbol(ModuleID moduleId, mdMethodDef methodDef)
+{
+    std::unique_lock lock(_modulesMutex);
+    auto it = _modulesInfo.find(moduleId);
+    if (it == _modulesInfo.end())
+    {
+        return std::nullopt;
+    }
+    return GetSymbol(it->second, moduleId, methodDef);
+}
+
+SymbolDebugInfo DebugInfoStore::GetSymbol(ModuleDebugInfo& info, ModuleID moduleId, mdMethodDef methodDef)
+{
     // we should support 2 situations:
     //  - portable .pdb was found and we can use methodDef as RID
     //  - only windows .pdb was found and we have rebuilt the RID
     if ((info.LoadingState == SymbolLoadingState::Portable) || (info.LoadingState == SymbolLoadingState::Windows))
     {
         auto rid = RidFromToken(methodDef);
-        return GetFromRID(info, moduleId, rid);
+        auto symbol = GetFromRID(info, moduleId, rid);
+        auto [file, inserted] = _fileNames.emplace(symbol.File);
+        if (inserted)
+        {
+            _cachedItemsSize.fetch_add(file->capacity(), std::memory_order_relaxed);
+        }
+        // The runtime can free collectible code while it is still asked about it, and crashes.
+        const auto hasLines = info.LoadingState == SymbolLoadingState::Portable && !info.IsCollectible;
+        return {*file, symbol.StartLine, hasLines};
     }
 
     return {NoFileFound, NoStartLine};
 }
 
-void DebugInfoStore::ParseModuleDebugInfo(ModuleID moduleId)
+ModuleDebugInfo DebugInfoStore::ParseModuleDebugInfo(ModuleID moduleId)
 {
-    // This lookup creates an invalid ModuleInfo
-    auto& moduleInfo = _modulesInfo[moduleId];
-    moduleInfo.LoadingState = SymbolLoadingState::Unknown;
+    ModuleDebugInfo moduleInfo;
 
-    fs::path filePath = GetModuleFilePath(moduleId);
+    fs::path filePath = GetModuleFilePath(moduleId, moduleInfo.IsCollectible);
     moduleInfo.ModulePath = filePath.string();
 
     if (!filePath.has_extension() || (filePath.extension() != ".dll" && filePath.extension() != ".exe"))
     {
-        // An invalid entry has been created for this file
         Log::Debug("Unrecognized file path: ", filePath, ". No debug info will be retrieved for module ID", moduleId);
-        return;
+        return moduleInfo;
     }
 
     auto pdbFile = filePath.parent_path() / filePath.filename().replace_extension(".pdb");
@@ -87,22 +138,13 @@ void DebugInfoStore::ParseModuleDebugInfo(ModuleID moduleId)
     {
         // TODO: we may supply other path to search for the pdb file
         Log::Info("No PDB file (associated to module ", filePath, ")`", pdbFile.filename(), "` was found in ", filePath.parent_path());
-        return;
+        return moduleInfo;
     }
 
     Log::Debug("Parsing ", pdbFile, " pdb file. (for module ", filePath,")");
 
     ParseModuleDebugInfo(moduleId, pdbFile.string(), filePath.string(), moduleInfo);
-
-    // Incrementally track item size
-    size_t itemSize = moduleInfo.ModulePath.capacity();
-    itemSize += moduleInfo.Files.capacity() * sizeof(std::string);
-    for (const auto& file : moduleInfo.Files)
-    {
-        itemSize += file.capacity();
-    }
-    itemSize += moduleInfo.RidToDebugInfo.capacity() * sizeof(SymbolDebugInfo);
-    _cachedItemsSize.fetch_add(itemSize, std::memory_order_relaxed);
+    return moduleInfo;
 }
 
 void DebugInfoStore::ParseModuleDebugInfo(ModuleID moduleId, const std::string& pdbFilename, const std::string& moduleFilename, ModuleDebugInfo& moduleInfo)
@@ -145,7 +187,7 @@ std::uint32_t DebugInfoStore::GetLine(ModuleID moduleId, mdMethodDef methodDef, 
         return 0;
     }
 
-    std::unique_lock _l(_modulesMutex);
+    std::shared_lock lock(_modulesMutex);
 
     // Get() parses the module first, so a module not seen yet has no lines to give.
     auto it = _modulesInfo.find(moduleId);
@@ -170,11 +212,11 @@ void DebugInfoStore::AppendLinePoints(const std::vector<PPDB::SeqPoint>& points,
 {
     for (const auto& point : points)
     {
-        if (point.StartLine == 0xfeefee || point.EndLine == 0xfeefee || point.DocumentIndex != initialDocument)
+        if (point.StartLine == 0xfeefee || point.EndLine == 0xfeefee)
         {
             continue;
         }
-        out.push_back({point.ILOffset, point.StartLine});
+        out.push_back({point.ILOffset, point.DocumentIndex == initialDocument ? point.StartLine : 0});
     }
 }
 
@@ -324,10 +366,10 @@ bool DebugInfoStore::TryLoadSymbolsWithDbgHelp(const std::string& pdbFile, Modul
 }
 #endif
 
-fs::path DebugInfoStore::GetModuleFilePath(ModuleID moduleId) const
+fs::path DebugInfoStore::GetModuleFilePath(ModuleID moduleId, bool& isCollectible) const
 {
     ULONG nameCharCount = 0;
-    DWORD flags;
+    DWORD flags = 0;
     // 2 steps way to get the assembly name (get the buffer size first and then fill it up with the name)
     auto hr = _profilerInfo->GetModuleInfo2(moduleId, 0, nameCharCount, &nameCharCount, nullptr, 0, &flags);
     if (FAILED(hr))
@@ -343,12 +385,13 @@ fs::path DebugInfoStore::GetModuleFilePath(ModuleID moduleId) const
         return {};
     }
 
+    isCollectible = (flags & COR_PRF_MODULE_COLLECTIBLE) != 0;
     return buffer.get();
 }
 
 DebugInfoStore::MemoryStats DebugInfoStore::ComputeMemoryStats() const
 {
-    std::unique_lock lock(_modulesMutex);
+    std::shared_lock lock(_modulesMutex);
 
     MemoryStats stats{};
     stats.baseSize = sizeof(DebugInfoStore);
@@ -359,21 +402,13 @@ DebugInfoStore::MemoryStats DebugInfoStore::ComputeMemoryStats() const
     // Calculate memory for each ModuleDebugInfo
     for (const auto& [moduleId, moduleInfo] : _modulesInfo)
     {
-        // ModulePath string
-        stats.moduleInfosSize += moduleInfo.ModulePath.capacity();
+        stats.moduleInfosSize += moduleInfo.GetMemorySize();
+    }
 
-        // Files vector
-        stats.moduleInfosSize += moduleInfo.Files.capacity() * sizeof(std::string);
-        for (const auto& file : moduleInfo.Files)
-        {
-            stats.moduleInfosSize += file.capacity();
-        }
-
-        // SymbolsDebugInfo vector
-        stats.moduleInfosSize += moduleInfo.RidToDebugInfo.capacity() * sizeof(SymbolDebugInfo);
-        stats.moduleInfosSize += moduleInfo.LinePoints.capacity() * sizeof(SequencePointLine);
-        stats.moduleInfosSize += moduleInfo.RidToFirstPoint.capacity() * sizeof(std::uint32_t);
-        // SymbolDebugInfo contains string_view, which doesn't own the data, so no additional memory
+    stats.fileNamesSize = _fileNames.bucket_count() * sizeof(void*) + _fileNames.size() * (sizeof(std::string) + sizeof(void*));
+    for (const auto& file : _fileNames)
+    {
+        stats.fileNamesSize += file.capacity();
     }
 
     return stats;
@@ -381,12 +416,14 @@ DebugInfoStore::MemoryStats DebugInfoStore::ComputeMemoryStats() const
 
 size_t DebugInfoStore::GetMemorySize() const
 {
-    std::lock_guard<std::mutex> lock(_modulesMutex);
+    std::shared_lock lock(_modulesMutex);
 
     size_t totalSize = sizeof(DebugInfoStore);
 
     // Calculate container overhead on-demand
     totalSize += _modulesInfo.bucket_count() * (sizeof(ModuleID) + sizeof(ModuleDebugInfo) + sizeof(void*));
+
+    totalSize += _fileNames.bucket_count() * sizeof(void*) + _fileNames.size() * (sizeof(std::string) + sizeof(void*));
 
     // Add cached items size (updated incrementally)
     totalSize += _cachedItemsSize.load(std::memory_order_relaxed);
@@ -402,5 +439,6 @@ void DebugInfoStore::LogMemoryBreakdown() const
     Log::Debug("  Base object size:        ", stats.baseSize, " bytes");
     Log::Debug("  Modules map:             ", stats.modulesMapSize, " bytes (", stats.moduleCount, " entries, ", stats.modulesMapBuckets, " buckets)");
     Log::Debug("  Module infos content:    ", stats.moduleInfosSize, " bytes");
+    Log::Debug("  File names:              ", stats.fileNamesSize, " bytes");
     Log::Debug("  Total memory:            ", stats.GetTotal(), " bytes (", (stats.GetTotal() / 1024.0), " KB)");
 }
