@@ -134,7 +134,7 @@ public:
     STDMETHOD(InitializeCurrentThread)() override { return E_NOTIMPL; }
     STDMETHOD(RequestReJIT)(ULONG cFunctions, ModuleID moduleIds[], mdMethodDef methodIds[]) override { return E_NOTIMPL; }
     STDMETHOD(RequestRevert)(ULONG cFunctions, ModuleID moduleIds[], mdMethodDef methodIds[], HRESULT status[]) override { return E_NOTIMPL; }
-    STDMETHOD(GetCodeInfo3)(FunctionID functionId, ReJITID reJitId, ULONG32 cCodeInfos, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) override { return E_NOTIMPL; }
+    MOCK_METHOD(HRESULT, GetCodeInfo3, (FunctionID, ReJITID, ULONG32, ULONG32*, COR_PRF_CODE_INFO*), (override, Calltype(STDMETHODCALLTYPE)));
     MOCK_METHOD(HRESULT, GetFunctionFromIP2, (LPCBYTE, FunctionID*, ReJITID*), (override, Calltype(STDMETHODCALLTYPE)));
     STDMETHOD(GetReJITIDs)(FunctionID functionId, ULONG cReJitIds, ULONG* pcReJitIds, ReJITID reJitIds[]) override { return E_NOTIMPL; }
     MOCK_METHOD(HRESULT, GetILToNativeMapping2, (FunctionID, ReJITID, ULONG32, ULONG32*, COR_DEBUG_IL_TO_NATIVE_MAP*), (override, Calltype(STDMETHODCALLTYPE)));

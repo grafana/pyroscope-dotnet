@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
@@ -17,13 +18,17 @@
 class NativeToILMap
 {
 public:
+    // ILOffset of a native range that has no IL.
+    static constexpr std::uint32_t Unmapped = 0xFFFFFFFF;
+
+    // Covers native code up to the next entry.
     struct Entry
     {
         std::uint32_t NativeOffset;
         std::uint32_t ILOffset;
     };
 
-    // Cached maps are dropped all at once when they grow past this size.
+    // Past this size a new map is only cached in place of one that is no longer used.
     static constexpr std::size_t DefaultMaxBytes = 16 * 1024 * 1024;
 
     explicit NativeToILMap(ICorProfilerInfo4* pProfilerInfo, std::size_t maxBytes = DefaultMaxBytes);
@@ -43,8 +48,8 @@ public:
     // entries must be sorted by NativeOffset
     static std::optional<std::uint32_t> Lookup(const std::vector<Entry>& entries, std::uint32_t nativeOffset);
 
-    // Converts the runtime map: drops NO_MAPPING and EPILOG entries, maps PROLOG to IL 0,
-    // and sorts by native offset.
+    // Converts the runtime map, sorted by native offset: PROLOG maps to IL 0, EPILOG to the
+    // code before it, and NO_MAPPING ranges and gaps between ranges to Unmapped.
     static std::vector<Entry> FromRuntimeMap(const COR_DEBUG_IL_TO_NATIVE_MAP* map, std::size_t count);
 
 private:
@@ -64,14 +69,20 @@ private:
     {
         ModuleID Module;
         std::vector<CodeVersion> Versions;
-        std::chrono::steady_clock::time_point LoadedAt;
+        std::chrono::steady_clock::time_point RetryAt{};
+        bool Used = true;
     };
 
-    // An IP outside every known version only triggers a reload this often per function.
+    // After a load that did not find the IP, the function is not loaded again for this long.
     static constexpr std::chrono::seconds ReloadInterval{1};
 
     static std::optional<std::uint32_t> NativeOffsetIn(const CodeVersion& version, std::uintptr_t ip);
+    static std::size_t SizeOf(const CodeVersion& version);
     static std::size_t SizeOf(const FunctionMaps& maps);
+
+    // Both are called with _lock held.
+    void Store(FunctionID functionId, FunctionMaps maps);
+    bool MakeRoom(std::size_t size);
 
     std::vector<CodeVersion> LoadVersions(FunctionID functionId, std::uintptr_t ip);
     std::vector<CodeBlock> GetBlocks(UINT_PTR codeStart);
@@ -83,5 +94,7 @@ private:
 
     mutable std::mutex _lock;
     std::unordered_map<FunctionID, FunctionMaps> _functions;
+    std::deque<FunctionID> _evictionOrder;
+    std::uint64_t _unloadCount = 0;
     std::size_t _bytes = 0;
 };
