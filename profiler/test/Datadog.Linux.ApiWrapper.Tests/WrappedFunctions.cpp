@@ -7,6 +7,7 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <link.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -99,6 +100,67 @@ INSTANTIATE_TEST_SUITE_P(
         dlsym(RTLD_DEFAULT, "__open_2"),
         dlsym(RTLD_DEFAULT, "__open64_2"),
         dlsym(RTLD_DEFAULT, "__openat_2"),
-        dlsym(RTLD_DEFAULT, "__openat64_2")));
+        dlsym(RTLD_DEFAULT, "__openat64_2"),
+        dlsym(RTLD_DEFAULT, "__poll_chk")));
+
+// glibc-built libraries call the *64 symbols, also on musl, where recent
+// versions do not export them: the wrapper must still reach the real function.
+TEST(WrappedFunctionsTest, CallLargeFileFunctions)
+{
+    using open64_t = int (*)(const char*, int, ...);
+    auto open64Fn = (open64_t)dlsym(RTLD_DEFAULT, "open64");
+    ASSERT_NE(nullptr, open64Fn);
+    int fd = open64Fn("/proc/self/exe", O_RDONLY);
+    ASSERT_GE(fd, 0);
+    close(fd);
+
+    using xstat64_t = int (*)(int, const char*, struct stat*);
+    auto xstat64Fn = (xstat64_t)dlsym(RTLD_DEFAULT, "__xstat64");
+    ASSERT_NE(nullptr, xstat64Fn);
+#if defined(__x86_64__)
+    int statVersion = 1; // glibc _STAT_VER_LINUX on x86_64 (musl ignores it)
+#else
+    int statVersion = 0;
+#endif
+    struct stat buf = {};
+    ASSERT_EQ(0, xstat64Fn(statVersion, "/proc/self/exe", &buf));
+    ASSERT_TRUE(S_ISREG(buf.st_mode));
+}
+
+// glibc-built libraries compiled with _FORTIFY_SOURCE call __poll_chk, also on
+// musl, which does not have it: the wrapper must fall back to poll.
+using poll_chk_t = int (*)(struct pollfd*, nfds_t, int, size_t);
+
+TEST(WrappedFunctionsTest, CallFortifiedPoll)
+{
+    auto pollChkFn = (poll_chk_t)dlsym(RTLD_DEFAULT, "__poll_chk");
+    ASSERT_NE(nullptr, pollChkFn);
+
+    int pipeFds[2];
+    ASSERT_EQ(0, pipe(pipeFds));
+
+    struct pollfd pfd = {};
+    pfd.fd = pipeFds[0];
+    pfd.events = POLLIN;
+    EXPECT_EQ(0, pollChkFn(&pfd, 1, 0, sizeof(pfd)));
+
+    ASSERT_EQ(1, write(pipeFds[1], "x", 1));
+    EXPECT_EQ(1, pollChkFn(&pfd, 1, 0, sizeof(pfd)));
+    EXPECT_NE(0, pfd.revents & POLLIN);
+
+    close(pipeFds[0]);
+    close(pipeFds[1]);
+}
+
+// Like glibc, abort when nfds is larger than the buffer
+TEST(WrappedFunctionsTest, FortifiedPollAbortsOnOverflow)
+{
+    auto pollChkFn = (poll_chk_t)dlsym(RTLD_DEFAULT, "__poll_chk");
+    ASSERT_NE(nullptr, pollChkFn);
+
+    struct pollfd pfd = {};
+    pfd.fd = -1;
+    EXPECT_DEATH(pollChkFn(&pfd, 2, 0, sizeof(pfd)), "");
+}
 
 } // namespace WrappedFunctionsTest

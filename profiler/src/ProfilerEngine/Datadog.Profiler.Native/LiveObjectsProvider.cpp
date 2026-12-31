@@ -141,6 +141,13 @@ std::unique_ptr<SamplesEnumerator> LiveObjectsProvider::GetSamples()
 
 void LiveObjectsProvider::OnAllocation(RawAllocationSample& rawSample)
 {
+    // The CLR sends an address of 0 for a sampled allocation that failed, just before it throws an OutOfMemoryException:
+    // there is no object to track.
+    if (rawSample.Address == 0)
+    {
+        return;
+    }
+
     // The CLR fires one allocation event per ~100KB of allocations:
     //  - < .NET 10: AllocationTick (every ~100KB window, one object selected with
     //               probability proportional to its size).

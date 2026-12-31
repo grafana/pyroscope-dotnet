@@ -369,7 +369,7 @@ struct TwoObjectGraph
 // stop this dump's traversal without distrusting the GCDesc layout model.
 TEST(ReferenceChainTraverserFaultTest, ExceptionEscapingTheGuardAbortsTheDumpWithoutCountingAFault)
 {
-    ThrowingMockProfiler profiler;
+    testing::NiceMock<ThrowingMockProfiler> profiler;
     TwoObjectGraph graph;
     graph.Build(profiler);
 
@@ -418,7 +418,7 @@ TEST(ReferenceChainTraverserFaultTest, UnavailableFaultGuardStopsWithoutExecutin
 {
     ScopedUnavailableFaultGuard unavailable;
 
-    TraversalFaultMockProfiler profiler;
+    testing::NiceMock<TraversalFaultMockProfiler> profiler;
     ICorProfilerInfo12* pInfo = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
     NullFrameStore frameStore;
     TypeReferenceTree tree;
@@ -455,7 +455,7 @@ TEST(ReferenceChainTraverserFaultTest, CachedInlineValueTypeSizeAvoidsTraversalL
     *reinterpret_cast<uintptr_t*>(rootObj + sizeof(void*)) = childAddress;
     *reinterpret_cast<ClassID*>(childObj) = childClass;
 
-    LayoutCountingGraphMockProfiler profiler;
+    testing::NiceMock<LayoutCountingGraphMockProfiler> profiler;
     profiler.AddObject(childAddress, childClass, sizeof(childObj));
 
     ICorProfilerInfo12* pInfo = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
@@ -499,7 +499,7 @@ TEST(ReferenceChainTraverserFaultTest, TrustedObjectHeaderAvoidsFurtherProfilerC
     ClassID childClass = BuildFakeMethodTableNoPointers(childMt, sizeof(childMt));
     *reinterpret_cast<ClassID*>(rootObj) = rootClass;
 
-    GraphMockProfiler profiler;
+    testing::NiceMock<GraphMockProfiler> profiler;
     for (size_t i = 0; i < ChildCount; i++)
     {
         uintptr_t childAddress = reinterpret_cast<uintptr_t>(childObjects[i]);
@@ -543,7 +543,7 @@ TEST(ReferenceChainTraverserFaultTest, InlineVTLookupCacheAvoidsPerObjectMapLook
     ClassID childClass = BuildFakeMethodTableWithRefs(childMt, sizeof(childMt), 1, sizeof(childObjects[0]));
     *reinterpret_cast<ClassID*>(rootObj) = rootClass;
 
-    GraphMockProfiler profiler;
+    testing::NiceMock<GraphMockProfiler> profiler;
     for (size_t i = 0; i < ChildCount; i++)
     {
         uintptr_t childAddress = reinterpret_cast<uintptr_t>(childObjects[i]);
@@ -592,7 +592,7 @@ TEST(ReferenceChainTraverserFaultTest, ObjectHeaderMismatchStopsTraversalWithout
     *reinterpret_cast<ClassID*>(queuedObj) = queuedClass;
     *reinterpret_cast<ClassID*>(mismatchedObj) = wrongClass;
 
-    GraphMockProfiler profiler;
+    testing::NiceMock<GraphMockProfiler> profiler;
     profiler.AddObject(queuedAddress, queuedClass, sizeof(queuedObj));
     profiler.AddObject(mismatchedAddress, expectedClass, sizeof(mismatchedObj));
 
@@ -633,7 +633,7 @@ TEST(ReferenceChainTraverserFaultTest, ExceptionUnderGuardPropagatesAndLeavesThe
     void* badPage = MapInaccessiblePage();
     ASSERT_NE(badPage, nullptr);
 
-    TraversalFaultMockProfiler profiler;
+    testing::NiceMock<TraversalFaultMockProfiler> profiler;
     ICorProfilerInfo12* pInfo = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
     NullFrameStore frameStore;
     TypeReferenceTree tree;
@@ -664,7 +664,7 @@ TEST(ReferenceChainTraverserFaultTest, TestFaultReadUnderGuardIncrementsFaultCou
     void* badPage = MapInaccessiblePage();
     ASSERT_NE(badPage, nullptr);
 
-    TraversalFaultMockProfiler profiler;
+    testing::NiceMock<TraversalFaultMockProfiler> profiler;
     ICorProfilerInfo12* pInfo = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
     NullFrameStore frameStore;
     TypeReferenceTree tree;
@@ -697,7 +697,7 @@ TEST(ReferenceChainTraverserFaultTest, TraverseFromSingleRootFaultKeepsGCDescTru
     alignas(64) std::uint8_t mtStorage[4096]{};
     ClassID fakeClass = BuildFakeMethodTableWithOneRefSeries(mtStorage, sizeof(mtStorage));
 
-    TraversalFaultMockProfiler profiler;
+    testing::NiceMock<TraversalFaultMockProfiler> profiler;
     ICorProfilerInfo12* pInfo = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
     NullFrameStore frameStore;
     TypeReferenceTree tree;
@@ -759,7 +759,7 @@ TEST(ReferenceChainTraverserFaultTest, TraversalResumesAfterFault)
     *reinterpret_cast<uintptr_t*>(childObj + sizeof(void*)) = grandChildAddr;
     *reinterpret_cast<ClassID*>(grandChildObj) = grandChildClass;
 
-    GraphMockProfiler profiler;
+    testing::NiceMock<GraphMockProfiler> profiler;
     profiler.AddObject(childAddr, childClass, 64);
     profiler.AddObject(badAddr, badClass, 64);
     profiler.AddObject(grandChildAddr, grandChildClass, 32);
@@ -802,7 +802,7 @@ TEST(ReferenceChainTraverserFaultTest, FaultBudgetStopsDumpWithoutDistrustingGCD
     void* badPage = MapInaccessiblePage();
     ASSERT_NE(badPage, nullptr);
 
-    TraversalFaultMockProfiler profiler;
+    testing::NiceMock<TraversalFaultMockProfiler> profiler;
     ICorProfilerInfo12* pInfo = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
     NullFrameStore frameStore;
     TypeReferenceTree tree;
@@ -839,7 +839,7 @@ TEST(ReferenceChainTraverserFaultTest, SelfTestFailureStillDisablesPermanently)
 
     alignas(8) std::uint8_t rootObj[64]{};
 
-    SelfTestFailMockProfiler profiler;
+    testing::NiceMock<SelfTestFailMockProfiler> profiler;
     ICorProfilerInfo12* pInfo = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
     NullFrameStore frameStore;
     TypeReferenceTree tree;
